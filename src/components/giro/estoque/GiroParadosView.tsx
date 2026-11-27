@@ -13,12 +13,13 @@ import { useGiroInfiniteList } from '@/hooks/useGiroInfiniteList';
 import { ChevronUp, ChevronDown, ChevronsUpDown, SlidersHorizontal, X, Loader2, Info, Download, Search } from 'lucide-react';
 import GiroProdutoDetalheModal from './GiroProdutoDetalheModal';
 import { downloadXlsx } from '@/lib/exportXlsx';
+import UltimaCompraCell, { formatUltimaCompra } from './UltimaCompraCell';
 
 type SortKey = keyof Pick<GiroParadoItem,
   'cod_pro' | 'produto' | 'secao' | 'grupo' | 'curva' |
   'giro_30d' | 'giro_12m' |
   'venda_7d' | 'venda_30d' | 'venda_90d' | 'venda_12m' |
-  'estoque' | 'custo' | 'valor_estoque'
+  'estoque' | 'custo' | 'valor_estoque' | 'ultima_compra'
 >;
 type SortDir = 'asc' | 'desc';
 
@@ -151,7 +152,8 @@ export default function GiroParadosView({
     if (key === sortKey) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
     else {
       setSortKey(key);
-      setSortDir(['produto','secao','grupo','cod_pro','curva'].includes(key) ? 'asc' : 'desc');
+      // ultima_compra: compra mais antiga primeiro
+      setSortDir(['produto','secao','grupo','cod_pro','curva','ultima_compra'].includes(key) ? 'asc' : 'desc');
     }
   };
 
@@ -163,8 +165,8 @@ export default function GiroParadosView({
   useEffect(() => {
     if (!exportando || loading || loadingMore) return;
     if (hasMore) { loadMore(); return; }
-    const headers = ['Código','Produto','Seção','Grupo','Curva','Giro 30d (%)','Giro 12m (%)','Venda 7d','Venda 30d','Venda 90d','Venda 12m','Dias Oport. 30d','Dias Oport. 365d','Estoque','Custo','Valor Estoque','Ação'];
-    const rows = filtrados.map(d => [d.cod_pro, d.produto, d.secao, d.grupo, d.curva, d.giro_30d, d.giro_12m, d.venda_7d, d.venda_30d, d.venda_90d, d.venda_12m, d.dias_oportunidade_30d, d.dias_oportunidade_365d, d.estoque, d.custo, d.valor_estoque, d.acao]);
+    const headers = ['Código','Produto','Seção','Grupo','Curva','Giro 30d (%)','Giro 12m (%)','Venda 7d','Venda 30d','Venda 90d','Venda 12m','Dias Oport. 30d','Dias Oport. 365d','Estoque','Custo','Valor Estoque','Última compra','Dias sem compra','Ação'];
+    const rows = filtrados.map(d => [d.cod_pro, d.produto, d.secao, d.grupo, d.curva, d.giro_30d, d.giro_12m, d.venda_7d, d.venda_30d, d.venda_90d, d.venda_12m, d.dias_oportunidade_30d, d.dias_oportunidade_365d, d.estoque, d.custo, d.valor_estoque, formatUltimaCompra(d.ultima_compra), d.dias_sem_compra ?? '', d.acao]);
     downloadXlsx(`produtos_parados_filial_${filialAtual}.xlsx`, headers, rows);
     setExportando(false);
   }, [exportando, hasMore, loading, loadingMore, filtrados, filialAtual, loadMore]);
@@ -379,6 +381,7 @@ export default function GiroParadosView({
                 <Th col="estoque"       sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 text-right border-b bg-white border-l">Estoque</Th>
                 <Th col="custo"         sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 text-right border-b bg-white">Custo</Th>
                 <Th col="valor_estoque" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 text-right border-b bg-white">Valor Est.</Th>
+                <Th col="ultima_compra" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 border-b bg-white">Últ. compra</Th>
                 <th rowSpan={2} className="py-1.5 px-2 whitespace-nowrap text-left font-medium border-b bg-white">Ação</th>
                 <th rowSpan={2} className="py-1.5 px-2 whitespace-nowrap text-center font-medium border-b bg-white">Detalhe</th>
               </tr>
@@ -396,7 +399,7 @@ export default function GiroParadosView({
             <tbody>
               {filtrados.length === 0 ? (
                 <tr>
-                  <td colSpan={18} className="text-center text-muted-foreground py-12">
+                  <td colSpan={19} className="text-center text-muted-foreground py-12">
                     {loading ? 'Carregando...' : 'Nenhum produto encontrado'}
                   </td>
                 </tr>
@@ -422,6 +425,7 @@ export default function GiroParadosView({
                   <td className="py-1.5 px-3 text-right font-mono font-semibold text-orange-600">
                     {fmt2(item.valor_estoque ?? 0)}
                   </td>
+                  <td className="py-1.5 px-3"><UltimaCompraCell data={item.ultima_compra} dias={item.dias_sem_compra} /></td>
                   <td className="py-1.5 px-3">
                     <span className={`font-medium ${
                       item.acao === 'LIQUIDAR / DEVOLVER'   ? 'text-red-600' :
@@ -445,7 +449,7 @@ export default function GiroParadosView({
               {/* Sentinela do scroll infinito: quando entra na viewport do container, busca a próxima página */}
               {(hasMore || loadingMore) && (
                 <tr ref={sentinelRef}>
-                  <td colSpan={18} className="text-center text-muted-foreground py-4">
+                  <td colSpan={19} className="text-center text-muted-foreground py-4">
                     {loadingMore && (
                       <span className="inline-flex items-center gap-2">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" /> Carregando mais...

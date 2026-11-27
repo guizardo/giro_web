@@ -60,6 +60,8 @@ export interface GiroParadoItem {
   dias_oportunidade_60d:  number;
   dias_oportunidade_90d:  number;
   dias_oportunidade_365d: number;
+  ultima_compra:   string | null; // yyyy-mm-dd (TBLDADOSPRO.DT_ULTCOMPRA; rede = maior entre filiais)
+  dias_sem_compra: number | null;
   acao:         string;
 }
 
@@ -81,6 +83,7 @@ export interface GiroRupturaTotais {
   cobertura_7d:     number;
   abaixo_minimo:    number;
   sem_compra_90d:   number;
+  valor_ruptura_30d?: number;
 }
 
 export interface GiroRupturaItem {
@@ -106,6 +109,9 @@ export interface GiroRupturaItem {
   dias_oportunidade_60d:  number;
   dias_oportunidade_90d:  number;
   dias_oportunidade_365d: number;
+  valor_ruptura_30d: number;      // VMD sem promo x 30 x preco de venda (R$ que deixa de vender em 30 dias sem estoque)
+  ultima_compra:   string | null;
+  dias_sem_compra: number | null;
   situacao:       'CRITICO' | 'URGENTE' | 'RISCO';
 }
 

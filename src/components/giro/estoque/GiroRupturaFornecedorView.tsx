@@ -18,12 +18,13 @@ import { Building2, ChevronUp, ChevronDown, ChevronsUpDown, SlidersHorizontal, X
 import GiroProdutoCLDModal from './GiroProdutoCLDModal';
 import GiroProdutoDetalheModal from './GiroProdutoDetalheModal';
 import { downloadXlsx } from '@/lib/exportXlsx';
+import UltimaCompraCell, { formatUltimaCompra } from './UltimaCompraCell';
 
 type SortKey = keyof Pick<GiroRupturaItem,
   'cod_pro' | 'produto' | 'secao' | 'grupo' | 'curva' |
   'giro_30d' | 'giro_12m' |
   'venda_7d' | 'venda_30d' | 'venda_90d' | 'venda_12m' |
-  'estoque' | 'cobertura_dias' | 'delta_minimo'
+  'estoque' | 'cobertura_dias' | 'delta_minimo' | 'valor_ruptura_30d' | 'ultima_compra'
 >;
 type SortDir = 'asc' | 'desc';
 
@@ -93,13 +94,14 @@ function SortIcon({ col, sortKey, sortDir }: { col: SortKey; sortKey: SortKey; s
     : <ChevronDown className="inline h-3 w-3 ml-1" />;
 }
 
-function Th({ children, col, sortKey, sortDir, onSort, className = '', rowSpan }: {
+function Th({ children, col, sortKey, sortDir, onSort, className = '', rowSpan, title }: {
   children: React.ReactNode; col: SortKey; sortKey: SortKey; sortDir: SortDir;
-  onSort: (k: SortKey) => void; className?: string; rowSpan?: number;
+  onSort: (k: SortKey) => void; className?: string; rowSpan?: number; title?: string;
 }) {
   return (
     <th
       rowSpan={rowSpan}
+      title={title}
       className={`cursor-pointer select-none hover:bg-muted/60 whitespace-nowrap text-left font-medium ${className}`}
       onClick={() => onSort(col)}
     >
@@ -191,8 +193,8 @@ export default function GiroRupturaFornecedorView({
     if (buscaInputRef.current) buscaInputRef.current.value = '';
     setBuscaAplicada('');
   };
-  const [sortKey,     setSortKey]     = useState<SortKey>('cobertura_dias');
-  const [sortDir,     setSortDir]     = useState<SortDir>('asc');
+  const [sortKey,     setSortKey]     = useState<SortKey>('valor_ruptura_30d');
+  const [sortDir,     setSortDir]     = useState<SortDir>('desc');
   const [showFilters, setShowFilters] = useState(false);
   const [cldSelecionado, setCldSelecionado] = useState<{ idDadospro: number; codFilial: number } | null>(null);
   const [detalheSelecionado, setDetalheSelecionado] = useState<{ idDadospro: number; produto: string } | null>(null);
@@ -250,7 +252,7 @@ export default function GiroRupturaFornecedorView({
     if (key === sortKey) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
     else {
       setSortKey(key);
-      setSortDir(['produto','secao','grupo','cod_pro','curva'].includes(key) ? 'asc' : key === 'cobertura_dias' ? 'asc' : 'desc');
+      setSortDir(['produto','secao','grupo','cod_pro','curva'].includes(key) ? 'asc' : (key === 'cobertura_dias' || key === 'ultima_compra') ? 'asc' : 'desc');
     }
   };
 
@@ -262,8 +264,8 @@ export default function GiroRupturaFornecedorView({
   useEffect(() => {
     if (!exportando || loading || loadingMore) return;
     if (hasMore) { loadMore(); return; }
-    const headers = ['Código','Produto','Seção','Grupo','Curva','Giro 30d (%)','Giro 12m (%)','Venda 7d','Venda 30d','Venda 90d','Venda 12m','Dias Oport. 30d','Dias Oport. 365d','Cobertura (dias)','Estoque','Delta mín.','Situação'];
-    const rows = filtrados.map(d => [d.cod_pro, d.produto, d.secao, d.grupo, d.curva, d.giro_30d, d.giro_12m, d.venda_7d, d.venda_30d, d.venda_90d, d.venda_12m, d.dias_oportunidade_30d, d.dias_oportunidade_365d, d.cobertura_dias, d.estoque, d.delta_minimo, d.situacao]);
+    const headers = ['Código','Produto','Seção','Grupo','Curva','Giro 30d (%)','Giro 12m (%)','Venda 7d','Venda 30d','Venda 90d','Venda 12m','Dias Oport. 30d','Dias Oport. 365d','Cobertura (dias)','Estoque','Delta mín.','Valor ruptura 30d (R$)','Última compra','Dias sem compra','Situação'];
+    const rows = filtrados.map(d => [d.cod_pro, d.produto, d.secao, d.grupo, d.curva, d.giro_30d, d.giro_12m, d.venda_7d, d.venda_30d, d.venda_90d, d.venda_12m, d.dias_oportunidade_30d, d.dias_oportunidade_365d, d.cobertura_dias, d.estoque, d.delta_minimo, d.valor_ruptura_30d, formatUltimaCompra(d.ultima_compra), d.dias_sem_compra ?? '', d.situacao]);
     downloadXlsx(`ruptura_fornecedor_${fornecedorAtual}_filial_${filialAtual}.xlsx`, headers, rows);
     setExportando(false);
   }, [exportando, hasMore, loading, loadingMore, filtrados, filialAtual, fornecedorAtual, loadMore]);
@@ -276,6 +278,7 @@ export default function GiroRupturaFornecedorView({
     { label: 'Cobertura ≤ 7d',   value: t.cobertura_7d,     color: 'text-orange-500' },
     { label: 'Abaixo mínimo',    value: t.abaixo_minimo,    color: 'text-yellow-600' },
     { label: 'Sem compra 90d',   value: t.sem_compra_90d,   color: 'text-muted-foreground' },
+    { label: 'Ruptura 30d R$',   value: `R$ ${fmt2(t.valor_ruptura_30d ?? 0)}`, color: 'text-red-600 font-semibold' },
   ];
 
   // ── Sem fornecedor selecionado: mostra o seletor ────────────────────────
@@ -315,7 +318,7 @@ export default function GiroRupturaFornecedorView({
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-3 lg:grid-cols-6 gap-3 shrink-0">
+      <div className="grid grid-cols-3 lg:grid-cols-7 gap-3 shrink-0">
         {kpis.map(({ label, value, color }) => (
           <Card key={label}>
             <CardHeader className="pb-0 pt-3 px-3">
@@ -467,6 +470,8 @@ export default function GiroRupturaFornecedorView({
                 <Th col="cobertura_dias" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 text-right border-b bg-white border-l">Cobertura</Th>
                 <Th col="estoque"      sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 text-right border-b bg-white">Estoque</Th>
                 <Th col="delta_minimo" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 text-right border-b bg-white">Delta mín.</Th>
+                <Th col="valor_ruptura_30d" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 text-right border-b bg-white" title="Quanto deixa de vender (preço de venda) se ficar 30 dias sem estoque: VMD sem promoção × 30 × preço">Ruptura 30d R$</Th>
+                <Th col="ultima_compra" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} rowSpan={2} className="py-1.5 px-2 border-b bg-white">Últ. compra</Th>
                 <th rowSpan={2} className="py-1.5 px-2 whitespace-nowrap text-left font-medium border-b bg-white">Situação</th>
                 <th rowSpan={2} className="py-1.5 px-2 whitespace-nowrap text-center font-medium border-b bg-white">CLD</th>
                 <th rowSpan={2} className="py-1.5 px-2 whitespace-nowrap text-center font-medium border-b bg-white">Detalhe</th>
@@ -484,7 +489,7 @@ export default function GiroRupturaFornecedorView({
             </thead>
             <tbody>
               {filtrados.length === 0 ? (
-                <tr><td colSpan={19} className="text-center text-muted-foreground py-12">{loading ? 'Carregando...' : 'Nenhum produto encontrado'}</td></tr>
+                <tr><td colSpan={21} className="text-center text-muted-foreground py-12">{loading ? 'Carregando...' : 'Nenhum produto encontrado'}</td></tr>
               ) : filtrados.map((item) => (
                 <tr key={item.id_dadospro} className="border-b hover:bg-muted/40 transition-colors">
                   <td className="py-1.5 px-3 font-mono text-muted-foreground">{item.cod_pro || '—'}</td>
@@ -505,6 +510,8 @@ export default function GiroRupturaFornecedorView({
                   <td className={`py-1.5 px-3 text-right font-mono ${item.delta_minimo < 0 ? 'text-red-600' : ''}`}>
                     {fmt2(item.delta_minimo)}
                   </td>
+                  <td className="py-1.5 px-3 text-right font-mono font-semibold text-red-600">{fmt2(item.valor_ruptura_30d ?? 0)}</td>
+                  <td className="py-1.5 px-3"><UltimaCompraCell data={item.ultima_compra} dias={item.dias_sem_compra} /></td>
                   <td className="py-1.5 px-3"><SituacaoBadge situacao={item.situacao} /></td>
                   <td className="py-1.5 px-3 text-center">
                     {item.cod_filial != null && (
@@ -530,7 +537,7 @@ export default function GiroRupturaFornecedorView({
               ))}
               {(hasMore || loadingMore) && (
                 <tr ref={sentinelRef}>
-                  <td colSpan={19} className="text-center text-muted-foreground py-4">
+                  <td colSpan={21} className="text-center text-muted-foreground py-4">
                     {loadingMore && (
                       <span className="inline-flex items-center gap-2">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" /> Carregando mais...
