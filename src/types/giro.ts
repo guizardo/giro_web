@@ -200,17 +200,92 @@ export interface GiroProdutoCLDResponse {
   EndsAt:   string;
 }
 
-// ── Simulador de preço com CBS 2027 ───────────────────────────────────────
-// Fonte: GET /api/giro/simulador-cbs — CLD de todos os produtos da filial com a
-// CBS no lugar de PIS/COFINS (Delphi: UCalculoCLD.CalculaCBS2027).
+// ── Simulador de preço CBS/IBS 2027 + ajustador de preço ──────────────────
+// Fonte: GET /api/giro/simulador-cbs — CLD de todos os produtos da filial com
+// CBS + IBS no lugar de PIS/COFINS (Delphi: UCalculoCLD.CalculaCBS2027, decomposição
+// do preço por uFechamentoRTC.FecharNota). Ajustador: GIRO_SIM_PRECO.
 
 export type GiroBeneficioCBS = 'perdeu' | 'ganhou' | 'sem_mudanca';
 
+// base_icms (padrão): CBS/IBS integram a base do ICMS; fora_icms: base do ICMS = preço − CBS − IBS
+export type GiroCenarioICMS = 'base_icms' | 'fora_icms';
+
 export interface GiroSimuladorCBSParametros {
-  aliquota_cbs:    number;
-  modo:            'fora' | 'dentro';
-  credito_simples: number;
-  margem_alvo:     number | null;
+  aliquota_cbs:      number;
+  aliquota_ibs_uf?:  number;
+  aliquota_ibs_mun?: number;
+  cenario?:          GiroCenarioICMS;
+  credito_simples:   number;
+  margem_alvo:       number | null;
+}
+
+// Linha de GIRO_SIM_PRECO: R = rascunho (preço marcado), F = fila de preço, D = troca direta
+export interface GiroSimAjuste {
+  id:              number;
+  situacao:        'R' | 'F' | 'D';
+  preco_novo:      number;
+  preco_sugerido:  number;
+  margem_nova:     number;
+  preco_simulado:  number;   // preço da filial quando foi simulado
+  data_hora:       string | null;
+  usuario:         number;
+  data_envio:      string | null;
+  usuario_envio:   number;
+  circular_digito: number;
+  filial_origem:   number;
+  aplicado?:       boolean;  // só em envio: o preço da filial já é o enviado
+}
+
+export interface GiroSimPrecoFilial {
+  filial:      number;
+  id_dadospro: number;
+  cod_filial:  number;
+  preco:       number;
+  custo:       number;
+  preco_esp:   number;
+}
+
+export interface GiroSimHistoricoItem extends GiroSimAjuste {
+  filial:             number;
+  nome_usuario:       string;
+  nome_usuario_envio: string;
+  margem_hoje:        number;
+  margem_2027:        number;
+  cenario:            string;
+  aliquota_cbs:       number;
+  aliquota_ibs:       number;
+}
+
+export interface GiroSimEnvioResultado {
+  id:           number;
+  id_dadospro?: number;
+  cod_filial?:  number;
+  status:       'enviado' | 'alterado' | 'pendente' | 'nao_encontrado' | 'sem_alteracao' | 'erro';
+  mensagem:     string;
+  filiais:      { filial: number; status: string; digito?: number; preco_pendente?: number; preco_anterior?: number }[];
+}
+
+export interface GiroSimEnvioResponse {
+  ok:          boolean;
+  erro?:       string;
+  destino?:    'fila' | 'direto';
+  enviados?:   number;
+  resultados?: GiroSimEnvioResultado[];
+}
+
+export interface GiroSimPrecosResponse {
+  ok:         boolean;
+  erro?:      string;
+  gravados?:  number;
+  removidos?: number;
+  itens?:     { id_dadospro: number; cod_filial: number; id: number }[];
+  erros?:     { id_dadospro: number; erro: string }[];
+}
+
+export interface GiroSecaoGrupos {
+  codigo:    number;
+  descricao: string;
+  grupos:    { id: string; grupo: number; descricao: string }[];
 }
 
 export interface GiroSimuladorCBSTotais {
@@ -224,6 +299,13 @@ export interface GiroSimuladorCBSTotais {
   com_preco_sugerido:       number;
   impacto_mensal:           number;
   reajuste_medio_ponderado: number | null;
+  // Ajustador de preço (MVC com GIRO_SIM_PRECO)
+  ajuste_marcados?:          number;
+  ajuste_enviados?:          number;
+  ajuste_alterados?:         number;
+  ajustador_tabela_ok?:      boolean;
+  ajustador_precos_filiais?: number;           // CONFIG.PRECOS_FILIAIS: 0 = mesmo preço em todas
+  ajustador_destino?:        'fila' | 'direto'; // CONFIG.TIPO_FORMACAO(_PROD)
   // Só quando a filial é do Simples puro: alíquotas efetivas do DAS usadas (%)
   simples_aliq_cheia?:      number;
   simples_aliq_sem_piscof?: number;
@@ -254,9 +336,29 @@ export interface GiroSimuladorCBSItem {
   margem_hoje:          number;
   pis_cofins_pagar:     number;
   carga_federal_hoje:   number;
-  cbs_debito:           number;
-  cbs_credito:          number;
-  cbs_pagar:            number;
+  cbs_debito:           number;   // CBS + IBS
+  cbs_credito:          number;   // CBS + IBS
+  cbs_pagar:            number;   // CBS + IBS
+  aliquota_ibs_efetiva?: number;
+  base_iva?:            number;
+  cbs_valor?:           number;
+  ibs_uf?:              number;
+  ibs_mun?:             number;
+  ibs_valor?:           number;
+  icms_2027?:           number;
+  credito_cbs?:         number;
+  credito_ibs?:         number;
+  icms_pagar_2027?:     number;
+  // Custo CLD 2027 = coef_fixo + coef_preco × preço (margem de um preço digitado)
+  coef_fixo?:           number;
+  coef_preco?:          number;
+  rascunho?:            GiroSimAjuste | null;
+  envio?:               GiroSimAjuste | null;
+  alterado_retaguarda?: boolean;
+  motivo_alterado?:     string;
+  fk_id_pro?:           number;
+  fk_cod_filial?:       number;
+  precos_filiais?:      GiroSimPrecoFilial[];
   custo_cld_2027:       number;
   margem_2027:          number;
   preco_sugerido:       number | null;

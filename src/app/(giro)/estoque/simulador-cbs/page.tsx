@@ -1,7 +1,7 @@
 import { cookies } from 'next/headers';
 import GiroSimuladorCBSView from '@/components/giro/estoque/GiroSimuladorCBSView';
 import SimuladorReformaBloqueado from '@/components/giro/SimuladorReformaBloqueado';
-import { simuladorReformaLiberado } from '@/lib/empresaFlags';
+import { ajustadorPrecoLiberado, simuladorReformaLiberado } from '@/lib/empresaFlags';
 
 // Shell estático — lê só o cookie de filial (sem chamada ao backend).
 // Dados buscados client-side pela View via useGiroInfiniteList (browser → backend direto).
@@ -9,5 +9,5 @@ import { simuladorReformaLiberado } from '@/lib/empresaFlags';
 export default function SimuladorCBSPage() {
   if (!simuladorReformaLiberado()) return <SimuladorReformaBloqueado />;
   const filialAtual = cookies().get('giro_filial')?.value ?? '1';
-  return <GiroSimuladorCBSView filialAtual={filialAtual} />;
+  return <GiroSimuladorCBSView filialAtual={filialAtual} ajustadorLiberado={ajustadorPrecoLiberado()} />;
 }

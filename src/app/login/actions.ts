@@ -16,6 +16,7 @@ const VPS_URL = (process.env.VPS_URL || 'http://localhost:3001').replace(/\/$/, 
 interface EmpresaConfigFlags {
   pesquisaCodigoInterno: boolean;
   simuladorReforma:      boolean;
+  ajustadorPreco:        boolean;
 }
 
 // Flags por empresa definidas no portal (tags pesquisa_codigo_interno e
@@ -23,7 +24,7 @@ interface EmpresaConfigFlags {
 // login, sem o cache do appToken. Envia X-App-Key como /giro/token.
 // Falha ou ausencia = false. Nunca bloqueia o login.
 async function consultaEmpresaConfig(cnpj: string): Promise<EmpresaConfigFlags> {
-  const nenhuma: EmpresaConfigFlags = { pesquisaCodigoInterno: false, simuladorReforma: false };
+  const nenhuma: EmpresaConfigFlags = { pesquisaCodigoInterno: false, simuladorReforma: false, ajustadorPreco: false };
   if (!cnpj) return nenhuma;
   try {
     const res = await fetch(
@@ -31,10 +32,11 @@ async function consultaEmpresaConfig(cnpj: string): Promise<EmpresaConfigFlags> 
       { cache: 'no-store', headers: { 'X-App-Key': process.env.APP_TOKEN_KEY || '' }, signal: AbortSignal.timeout(3000) },
     );
     if (!res.ok) return nenhuma;
-    const data = (await res.json()) as { pesquisa_codigo_interno?: unknown; simulador_reforma?: unknown };
+    const data = (await res.json()) as { pesquisa_codigo_interno?: unknown; simulador_reforma?: unknown; ajustador_preco?: unknown };
     return {
       pesquisaCodigoInterno: data.pesquisa_codigo_interno === true,
       simuladorReforma:      data.simulador_reforma === true,
+      ajustadorPreco:        data.ajustador_preco === true,
     };
   } catch {
     return nenhuma;
@@ -76,7 +78,7 @@ export async function login(
     return { error: 'Não foi possível conectar ao servidor da empresa.' };
   }
 
-  const { pesquisaCodigoInterno, simuladorReforma } = await consultaEmpresaConfig(cnpj);
+  const { pesquisaCodigoInterno, simuladorReforma, ajustadorPreco } = await consultaEmpresaConfig(cnpj);
 
   // 1) Login do sistema — identifica o operador
   let data: { ok: boolean; erro?: string; token?: string; codigo?: number; nome?: string; tipo?: string };
@@ -154,6 +156,7 @@ export async function login(
     device_id,
     token:  userToken,
     simulador_reforma: simuladorReforma, // lido por lib/empresaFlags.ts
+    ajustador_preco:   simuladorReforma && ajustadorPreco,
   });
 
   const cookieStore = cookies();

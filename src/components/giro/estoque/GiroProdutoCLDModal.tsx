@@ -45,12 +45,16 @@ function Comparativo2027({ s, cld }: { s: GiroSimuladorCBSItem; cld: GiroProduto
     ['Margem (preço atual)', pct(s.margem_hoje), pct(s.margem_2027), s.margem_2027 < s.margem_hoje - 0.005],
     ['Preço', fmt(s.preco), s.preco_sugerido != null ? `${fmt(s.preco_sugerido)} (sugerido)` : '—'],
   ] : [
-    ['Tributo federal', 'PIS + COFINS', `CBS ${pct(s.aliquota_cbs_efetiva)}`],
+    ['Tributo federal', 'PIS + COFINS', `CBS ${pct(s.aliquota_cbs_efetiva)} + IBS ${pct(s.aliquota_ibs_efetiva ?? 0)}`],
     ['Situação', textoCstPisCofins(cld),
       s.sem_cclasstrib ? 'sem cClassTrib (000.001)' : `cClassTrib ${s.cclasstrib.slice(0, 3)}.${s.cclasstrib.slice(3)}`],
-    ['Alíquota', `${pct(a.pis)} + ${pct(a.cofins)}`, pct(s.aliquota_cbs_efetiva)],
-    ['Débito', fmt(debHoje), fmt(s.cbs_debito)],
-    ['Crédito (última NF)', fmt(credHoje), fmt(s.cbs_credito)],
+    ['Alíquota', `${pct(a.pis)} + ${pct(a.cofins)}`, `${pct(s.aliquota_cbs_efetiva)} + ${pct(s.aliquota_ibs_efetiva ?? 0)}`],
+    ...(s.base_iva != null ? [
+      ['Base CBS/IBS (preço atual)', '—', fmt(s.base_iva)] as [string, string, string],
+      ['ICMS + FCP na venda', fmt(cld.impostos_debitos.icms + (cld.impostos_debitos.fcp ?? 0)), fmt(s.icms_2027 ?? null)] as [string, string, string],
+    ] : []),
+    ['Débito', fmt(debHoje), s.cbs_valor != null ? `${fmt(s.cbs_debito)} (CBS ${fmt(s.cbs_valor)} · IBS ${fmt(s.ibs_valor ?? 0)})` : fmt(s.cbs_debito)],
+    ['Crédito (última NF)', fmt(credHoje), s.credito_cbs != null ? `${fmt(s.cbs_credito)} (CBS ${fmt(s.credito_cbs)} · IBS ${fmt(s.credito_ibs ?? 0)})` : fmt(s.cbs_credito)],
     ['A pagar', fmt(pagHoje), fmt(s.cbs_pagar)],
     ['Custo CLD', fmt(s.custo_cld_hoje), fmt(s.custo_cld_2027)],
     ['Margem CLD (preço atual)', pct(s.margem_hoje), pct(s.margem_2027), s.margem_2027 < s.margem_hoje - 0.005],
@@ -59,7 +63,7 @@ function Comparativo2027({ s, cld }: { s: GiroSimuladorCBSItem; cld: GiroProduto
   return (
     <div className="rounded-lg border border-indigo-200 p-3">
       <div className="flex items-center justify-between mb-2">
-        <p className="text-xs font-semibold text-indigo-700">Simulação CBS 2027{simples && ' · Simples Nacional (DAS)'}</p>
+        <p className="text-xs font-semibold text-indigo-700">Simulação CBS/IBS 2027{simples && ' · Simples Nacional (DAS)'}</p>
         <p className="text-[10px] text-muted-foreground">
           {simples
             ? 'cesta básica / redução da CBS não reduzem o DAS'
