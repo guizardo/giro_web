@@ -93,7 +93,7 @@ export function SimuladorDetalheLinha({ item, filialAtual, filialSel, lojas, ras
       {erro && <p className="py-2 text-xs text-red-700">{erro}</p>}
       {sim && (
         <CLDDetalhe key={`${sim.id_dadospro}-${sim.cod_filial}`} idDadospro={sim.id_dadospro} codFilial={sim.cod_filial}
-          simulacao={sim} layout="linha" />
+          simulacao={sim} precoNovo={precoNovo} layout="linha" />
       )}
     </div>
   );

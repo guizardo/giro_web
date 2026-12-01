@@ -24,8 +24,11 @@ function textoCstPisCofins(c: GiroProdutoCLD): string {
 }
 
 // Coluna "Hoje" vem do próprio CLD do modal (débitos/créditos de PIS+COFINS da
-// última NF); coluna "2027" vem da linha calculada pelo simulador.
-function Comparativo2027({ s, cld }: { s: GiroSimuladorCBSItem; cld: GiroProdutoCLD }) {
+// última NF); coluna "2027" vem da linha calculada pelo simulador, no preço atual.
+// Terceira coluna: o mesmo 2027 no preço novo marcado (ou no sugerido). Tudo o que
+// sai da venda (base, ICMS, CBS, IBS) é proporcional ao preço; o crédito da compra
+// não muda; custo CLD = parte fixa + coeficiente × preço (mesma fórmula do sugerido).
+function Comparativo2027({ s, cld, precoNovo }: { s: GiroSimuladorCBSItem; cld: GiroProdutoCLD; precoNovo?: number | null }) {
   const fmt = (v: number | null) => v == null ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const pct = (v: number | null) => v == null ? '—' : `${fmt(v)}%`;
   const benef: Record<string, string> = { perdeu: 'Perdeu benefício', ganhou: 'Ganhou benefício', sem_mudanca: 'Sem mudança' };
@@ -34,31 +37,58 @@ function Comparativo2027({ s, cld }: { s: GiroSimuladorCBSItem; cld: GiroProduto
   const credHoje = cld.impostos_creditos.pis + cld.impostos_creditos.cofins;
   const pagHoje  = cld.impostos_a_pagar.pis  + cld.impostos_a_pagar.cofins;
   const simples = s.aliq_das_hoje != null;
-  // Simples puro: tudo pelo DAS (modelo diferente do CLD do regime normal)
-  const linhas: [string, string, string, boolean?][] = simples ? [
-    ['Tributo federal', 'PIS/COFINS no DAS', 'CBS+IBS no DAS'],
+
+  // Preço da terceira coluna: o preço novo marcado; sem marcação, o sugerido
+  const alvo = precoNovo != null && precoNovo > 0 ? precoNovo : s.preco_sugerido ?? null;
+  const rotuloAlvo = precoNovo != null && precoNovo > 0 ? 'no preço novo' : 'no sugerido';
+  const temAlvo = alvo != null && alvo > 0 && s.preco > 0 && Math.abs(alvo - s.preco) >= 0.005
+    && s.coef_fixo != null && s.coef_preco != null;
+  const f = temAlvo ? (alvo as number) / s.preco : 1;
+  const esc = (v: number | null | undefined) => v == null ? null : v * f;
+  const custoAlvo = temAlvo ? (s.coef_fixo as number) + (s.coef_preco as number) * (alvo as number) : null;
+  const margemAlvo = temAlvo && custoAlvo != null ? ((alvo as number) - custoAlvo) * 100 / (alvo as number) : null;
+  const debAlvo = esc(s.cbs_debito);
+  // Lucro líquido por unidade (preço − custo CLD), embaixo do preço
+  const lucroHoje = s.preco - s.custo_cld_hoje;
+  const lucro2027 = s.preco - s.custo_cld_2027;
+  const lucroAlvo = temAlvo && custoAlvo != null ? (alvo as number) - custoAlvo : null;
+
+  // [rótulo, hoje, 2027 no preço atual, 2027 no preço alvo, alerta 2027, alerta alvo]
+  type L = [string, string, string, string, boolean?, boolean?];
+  const lucroLinha: L = ['Lucro líquido', fmt(lucroHoje), fmt(lucro2027), fmt(lucroAlvo),
+    lucro2027 < lucroHoje - 0.005, lucroAlvo != null && lucroAlvo < lucroHoje - 0.005];
+  const linhas: L[] = simples ? [
+    ['Tributo federal', 'PIS/COFINS no DAS', 'CBS+IBS no DAS', ''],
     ['Situação', `CST ${s.cst_pis || '—'}${s.simples_monofasico ? ' · monofásico (segregado)' : ''}`,
-      s.simples_monofasico ? 'sem segregação' : 'sem mudança'],
-    ['Alíquota do DAS', pct(s.aliq_das_hoje ?? null), pct(s.aliq_das_2027 ?? null), (s.aliq_das_2027 ?? 0) > (s.aliq_das_hoje ?? 0) + 0.005],
-    ['Parte federal no DAS', fmt(s.pis_cofins_pagar), fmt(s.cbs_pagar)],
-    ['Custo (compra + fixos + DAS)', fmt(s.custo_cld_hoje), fmt(s.custo_cld_2027)],
-    ['Margem (preço atual)', pct(s.margem_hoje), pct(s.margem_2027), s.margem_2027 < s.margem_hoje - 0.005],
-    ['Preço', fmt(s.preco), s.preco_sugerido != null ? `${fmt(s.preco_sugerido)} (sugerido)` : '—'],
+      s.simples_monofasico ? 'sem segregação' : 'sem mudança', ''],
+    ['Alíquota do DAS', pct(s.aliq_das_hoje ?? null), pct(s.aliq_das_2027 ?? null), pct(s.aliq_das_2027 ?? null), (s.aliq_das_2027 ?? 0) > (s.aliq_das_hoje ?? 0) + 0.005],
+    ['Parte federal no DAS', fmt(s.pis_cofins_pagar), fmt(s.cbs_pagar), fmt(esc(s.cbs_pagar))],
+    ['Custo (compra + fixos + DAS)', fmt(s.custo_cld_hoje), fmt(s.custo_cld_2027), fmt(custoAlvo)],
+    ['Margem', pct(s.margem_hoje), pct(s.margem_2027), pct(margemAlvo),
+      s.margem_2027 < s.margem_hoje - 0.005, margemAlvo != null && margemAlvo < s.margem_hoje - 0.005],
+    ['Preço', fmt(s.preco), fmt(s.preco), fmt(alvo)],
+    lucroLinha,
   ] : [
-    ['Tributo federal', 'PIS + COFINS', `CBS ${pct(s.aliquota_cbs_efetiva)} + IBS ${pct(s.aliquota_ibs_efetiva ?? 0)}`],
+    ['Tributo federal', 'PIS + COFINS', `CBS ${pct(s.aliquota_cbs_efetiva)} + IBS ${pct(s.aliquota_ibs_efetiva ?? 0)}`, ''],
     ['Situação', textoCstPisCofins(cld),
-      s.sem_cclasstrib ? 'sem cClassTrib (000.001)' : `cClassTrib ${s.cclasstrib.slice(0, 3)}.${s.cclasstrib.slice(3)}`],
-    ['Alíquota', `${pct(a.pis)} + ${pct(a.cofins)}`, `${pct(s.aliquota_cbs_efetiva)} + ${pct(s.aliquota_ibs_efetiva ?? 0)}`],
+      s.sem_cclasstrib ? 'sem cClassTrib (000.001)' : `cClassTrib ${s.cclasstrib.slice(0, 3)}.${s.cclasstrib.slice(3)}`, ''],
+    ['Alíquota', `${pct(a.pis)} + ${pct(a.cofins)}`, `${pct(s.aliquota_cbs_efetiva)} + ${pct(s.aliquota_ibs_efetiva ?? 0)}`, ''],
     ...(s.base_iva != null ? [
-      ['Base CBS/IBS (preço atual)', '—', fmt(s.base_iva)] as [string, string, string],
-      ['ICMS + FCP na venda', fmt(cld.impostos_debitos.icms + (cld.impostos_debitos.fcp ?? 0)), fmt(s.icms_2027 ?? null)] as [string, string, string],
+      ['Base CBS/IBS', '—', fmt(s.base_iva), fmt(esc(s.base_iva))] as L,
+      ['ICMS + FCP na venda', fmt(cld.impostos_debitos.icms + (cld.impostos_debitos.fcp ?? 0)), fmt(s.icms_2027 ?? null), fmt(esc(s.icms_2027))] as L,
     ] : []),
-    ['Débito', fmt(debHoje), s.cbs_valor != null ? `${fmt(s.cbs_debito)} (CBS ${fmt(s.cbs_valor)} · IBS ${fmt(s.ibs_valor ?? 0)})` : fmt(s.cbs_debito)],
-    ['Crédito (última NF)', fmt(credHoje), s.credito_cbs != null ? `${fmt(s.cbs_credito)} (CBS ${fmt(s.credito_cbs)} · IBS ${fmt(s.credito_ibs ?? 0)})` : fmt(s.cbs_credito)],
-    ['A pagar', fmt(pagHoje), fmt(s.cbs_pagar)],
-    ['Custo CLD', fmt(s.custo_cld_hoje), fmt(s.custo_cld_2027)],
-    ['Margem CLD (preço atual)', pct(s.margem_hoje), pct(s.margem_2027), s.margem_2027 < s.margem_hoje - 0.005],
-    ['Preço', fmt(s.preco), s.preco_sugerido != null ? `${fmt(s.preco_sugerido)} (sugerido)` : '—'],
+    ['Débito', fmt(debHoje),
+      s.cbs_valor != null ? `${fmt(s.cbs_debito)} (CBS ${fmt(s.cbs_valor)} · IBS ${fmt(s.ibs_valor ?? 0)})` : fmt(s.cbs_debito),
+      s.cbs_valor != null ? `${fmt(debAlvo)} (CBS ${fmt(esc(s.cbs_valor))} · IBS ${fmt(esc(s.ibs_valor ?? 0))})` : fmt(debAlvo)],
+    ['Crédito (última NF)', fmt(credHoje),
+      s.credito_cbs != null ? `${fmt(s.cbs_credito)} (CBS ${fmt(s.credito_cbs)} · IBS ${fmt(s.credito_ibs ?? 0)})` : fmt(s.cbs_credito),
+      fmt(s.cbs_credito)],
+    ['A pagar', fmt(pagHoje), fmt(s.cbs_pagar), fmt(debAlvo != null ? debAlvo - s.cbs_credito : null)],
+    ['Custo CLD', fmt(s.custo_cld_hoje), fmt(s.custo_cld_2027), fmt(custoAlvo)],
+    ['Margem CLD', pct(s.margem_hoje), pct(s.margem_2027), pct(margemAlvo),
+      s.margem_2027 < s.margem_hoje - 0.005, margemAlvo != null && margemAlvo < s.margem_hoje - 0.005],
+    ['Preço', fmt(s.preco), fmt(s.preco), fmt(alvo)],
+    lucroLinha,
   ];
   return (
     <div className="rounded-lg border border-indigo-200 p-3">
@@ -79,15 +109,26 @@ function Comparativo2027({ s, cld }: { s: GiroSimuladorCBSItem; cld: GiroProduto
           <tr className="text-muted-foreground">
             <th className="text-left font-medium py-1"></th>
             <th className="text-right font-medium py-1">Hoje</th>
-            <th className="text-right font-medium py-1">2027</th>
+            <th className="text-right font-medium py-1">2027 <span className="font-normal">no preço atual</span></th>
+            {temAlvo && (
+              <th className="text-right font-medium py-1 pl-2 text-indigo-800 bg-indigo-50/70"
+                title="Mesmo cálculo de 2027 refeito no preço novo: base, ICMS, CBS e IBS acompanham o preço; o crédito da compra não muda">
+                2027 <span className="font-normal">{rotuloAlvo}</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
-          {linhas.map(([label, hoje, futuro, alerta]) => (
+          {linhas.map(([label, hoje, futuro, noAlvo, alerta, alertaAlvo]) => (
             <tr key={label} className="border-t">
               <td className="py-1 text-muted-foreground">{label}</td>
               <td className="py-1 text-right font-mono">{hoje}</td>
               <td className={`py-1 text-right font-mono ${alerta ? 'text-red-600 font-semibold' : ''}`}>{futuro}</td>
+              {temAlvo && (
+                <td className={`py-1 pl-2 text-right font-mono bg-indigo-50/70 ${alertaAlvo ? 'text-red-600 font-semibold' : label === 'Preço' ? 'font-semibold text-indigo-800' : ''}`}>
+                  {noAlvo}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -118,10 +159,11 @@ function Bloco({ titulo, linhas }: { titulo: string; linhas: [string, string][] 
 // Conteúdo do CLD (resumo, comparativo 2027, CSTs e blocos de impostos). Usado no
 // modal e, no Simulador CBS/IBS, na linha de detalhe aberta embaixo do produto
 // (layout "linha": tudo lado a lado para caber na largura da tabela).
-export function CLDDetalhe({ idDadospro, codFilial, simulacao, layout = 'modal', onCarregado }: {
+export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, layout = 'modal', onCarregado }: {
   idDadospro:   number;
   codFilial:    number;
   simulacao?:   GiroSimuladorCBSItem;
+  precoNovo?:   number | null;        // preço novo marcado: 3ª coluna do comparativo 2027
   layout?:      'modal' | 'linha';
   onCarregado?: (cld: GiroProdutoCLD) => void;
 }) {
@@ -167,7 +209,7 @@ export function CLDDetalhe({ idDadospro, codFilial, simulacao, layout = 'modal',
 
   const comparativo = simulacao && (
     <>
-      <Comparativo2027 s={simulacao} cld={cld} />
+      <Comparativo2027 s={simulacao} cld={cld} precoNovo={precoNovo} />
       {simulacao.aliq_das_hoje == null && Math.abs(simulacao.margem_hoje - cld.margem_cld) > 0.01 && (
         <p className="text-[11px] text-amber-700">
           Margem de hoje no simulador ({fmt2(simulacao.margem_hoje)}%) difere do CLD ({fmt2(cld.margem_cld)}%):
