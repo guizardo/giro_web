@@ -61,8 +61,13 @@ const COR_ROTULO: Record<TipoLinha, string> = {
   res:   'text-muted-foreground',
 };
 
-function Comparativo2027({ s, cld, precoNovo }: { s: GiroSimuladorCBSItem; cld: GiroProdutoCLD; precoNovo?: number | null }) {
-  const fmt = (v: number | null | undefined) => v == null ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function Comparativo2027({ s, cld, precoNovo, credSimples }: {
+  s: GiroSimuladorCBSItem; cld: GiroProdutoCLD; precoNovo?: number | null;
+  credSimples?: string;   // "Crédito fornec. Simples (%)" da tela: limite do crédito de fornecedor do Simples
+}) {
+  // |v| < 0,005 sai como 0,00 (sem "-0,00" de arredondamento)
+  const fmt = (v: number | null | undefined) => v == null ? '—'
+    : (Math.abs(v) < 0.005 ? 0 : v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const pct = (v: number | null | undefined) => v == null ? '—' : `${fmt(v)}%`;
   const neg = (v: number | null | undefined) => v == null ? '—' : `− ${fmt(v)}`;
   const benef: Record<string, string> = { perdeu: 'Perdeu benefício', ganhou: 'Ganhou benefício', sem_mudanca: 'Sem mudança' };
@@ -148,7 +153,11 @@ function Comparativo2027({ s, cld, precoNovo }: { s: GiroSimuladorCBSItem; cld: 
       alvo: s.cbs_valor != null ? `${fmt(fedDebA)} (CBS ${fmt(esc(s.cbs_valor))} · IBS ${fmt(esc(s.ibs_valor ?? 0))})` : fmt(fedDebA),
       tipo: 'fed' },
     { label: 'Crédito federal (última NF)', hoje: neg(fedCredH),
-      futuro: s.credito_cbs != null ? `${neg(s.cbs_credito)} (CBS ${fmt(s.credito_cbs)} · IBS ${fmt(s.credito_ibs ?? 0)})` : neg(s.cbs_credito),
+      // Fornecedor do Simples: crédito limitado ao que ele recolhe no DAS (LC 214/2025,
+      // art. 47, § 9º, II), estimado em "Crédito fornec. Simples (%)" × valor da nota
+      futuro: s.fornecedor_simples
+        ? `${neg(s.cbs_credito)} (fornec. Simples: ${credSimples ?? '1,0'}% × ${fmt(s.custo)})`
+        : s.credito_cbs != null ? `${neg(s.cbs_credito)} (CBS ${fmt(s.credito_cbs)} · IBS ${fmt(s.credito_ibs ?? 0)})` : neg(s.cbs_credito),
       alvo: neg(s.cbs_credito), tipo: 'fed' },
     { label: 'Federal a pagar', hoje: fmt(fedPagH), futuro: fmt(s.cbs_pagar), alvo: fmt(fedPagA), tipo: 'fed', destaque: true },
 
@@ -257,11 +266,12 @@ function Bloco({ titulo, linhas }: { titulo: string; linhas: [string, string][] 
 // Conteúdo do CLD (resumo, comparativo 2027, CSTs e blocos de impostos). Usado no
 // modal e, no Simulador CBS/IBS, na linha de detalhe aberta embaixo do produto
 // (layout "linha": tudo lado a lado para caber na largura da tabela).
-export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, layout = 'modal', onCarregado }: {
+export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, credSimples, layout = 'modal', onCarregado }: {
   idDadospro:   number;
   codFilial:    number;
   simulacao?:   GiroSimuladorCBSItem;
   precoNovo?:   number | null;        // preço novo marcado: 3ª coluna do comparativo 2027
+  credSimples?: string;               // % de crédito de fornecedor do Simples (parâmetro da tela)
   layout?:      'modal' | 'linha';
   onCarregado?: (cld: GiroProdutoCLD) => void;
 }) {
@@ -307,7 +317,7 @@ export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, layout
 
   const comparativo = simulacao && (
     <>
-      <Comparativo2027 s={simulacao} cld={cld} precoNovo={precoNovo} />
+      <Comparativo2027 s={simulacao} cld={cld} precoNovo={precoNovo} credSimples={credSimples} />
       {simulacao.aliq_das_hoje == null && Math.abs(simulacao.margem_hoje - cld.margem_cld) > 0.01 && (
         <p className="text-[11px] text-amber-700">
           Margem de hoje no simulador ({fmt2(simulacao.margem_hoje)}%) difere do CLD ({fmt2(cld.margem_cld)}%):

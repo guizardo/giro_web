@@ -17,13 +17,14 @@ const fmt4 = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 4
 
 export interface LojaPreco { filial: number; preco: number }
 
-export function SimuladorDetalheLinha({ item, filialAtual, filialSel, lojas, rascunho, simPath, onTrocarLoja, onFechar }: {
+export function SimuladorDetalheLinha({ item, filialAtual, filialSel, lojas, rascunho, simPath, credSimples, onTrocarLoja, onFechar }: {
   item:         GiroSimuladorCBSItem;          // linha da loja da tela
   filialAtual:  number;
   filialSel:    number;                        // loja cujo cálculo está aberto
   lojas:        LojaPreco[];                   // lojas com o produto (vazio = só a da tela)
   rascunho:     GiroSimAjuste | null;          // preço marcado na loja da tela
   simPath:      (filial: number, busca: string) => string;
+  credSimples?: string;                        // % de crédito de fornecedor do Simples
   onTrocarLoja: (filial: number) => void;
   onFechar:     () => void;
 }) {
@@ -93,7 +94,7 @@ export function SimuladorDetalheLinha({ item, filialAtual, filialSel, lojas, ras
       {erro && <p className="py-2 text-xs text-red-700">{erro}</p>}
       {sim && (
         <CLDDetalhe key={`${sim.id_dadospro}-${sim.cod_filial}`} idDadospro={sim.id_dadospro} codFilial={sim.cod_filial}
-          simulacao={sim} precoNovo={precoNovo} layout="linha" />
+          simulacao={sim} precoNovo={precoNovo} credSimples={credSimples} layout="linha" />
       )}
     </div>
   );

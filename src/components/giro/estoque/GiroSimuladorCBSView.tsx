@@ -1070,6 +1070,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                         lojas={lojasAbas}
                         rascunho={rascunhoDe(principal)}
                         simPath={simPathFilial}
+                        credSimples={param.credSimples}
                         onTrocarLoja={(f) => setExpandido({ id: item.id_dadospro, filial: f })}
                         onFechar={() => setExpandido(null)}
                       />
