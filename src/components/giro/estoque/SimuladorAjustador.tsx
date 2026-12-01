@@ -24,7 +24,7 @@ function fmtData(iso: string | null): string {
 }
 
 // Margem 2027 (%) de um preço qualquer: custo CLD 2027 = coef_fixo + coef_preco × preço
-export function margemNoPreco(item: GiroSimuladorCBSItem, preco: number): number | null {
+export function margemNoPreco(item: { coef_fixo?: number; coef_preco?: number }, preco: number): number | null {
   if (item.coef_fixo == null || item.coef_preco == null || !(preco > 0)) return null;
   return (preco - item.coef_fixo - item.coef_preco * preco) * 100 / preco;
 }
@@ -38,8 +38,16 @@ export function parsePreco(texto: string): number | null {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
 }
 
+// Situação de ajuste de uma linha (produto na loja da tela ou numa das outras lojas)
+export interface LinhaStatus {
+  rascunho?:            GiroSimAjuste | null;
+  envio?:               GiroSimAjuste | null;
+  alterado_retaguarda?: boolean;
+  motivo_alterado?:     string;
+}
+
 export function AjusteStatus({ item, rascunho, filialAtual, onHistorico, onRegravar }: {
-  item: GiroSimuladorCBSItem;
+  item: LinhaStatus;
   rascunho: GiroSimAjuste | null;
   filialAtual?: number;
   onHistorico: () => void;
@@ -99,6 +107,7 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasL
   alterados: number;
   destino: 'fila' | 'direto';
   todasLojas: boolean;        // tag "preço igual em todas as lojas" (ou CONFIG.PRECOS_FILIAIS = 0)
+                              // desligada: envia as marcações de todas as lojas, cada uma na sua loja
   nomeProduto: (idDadospro: number) => string | undefined;
   onClose: (enviou: boolean) => void;
 }) {
@@ -114,7 +123,7 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasL
         body: JSON.stringify({
           filial: Number(filial),
           todos: true,
-          filiais: todasLojas ? 'todas' : [Number(filial)],
+          ...(todasLojas ? { filiais: 'todas' } : { filiais: 'propria', todas_lojas: true }),
         }),
       });
       if (!resp.ok) throw new Error(resp.erro || 'Falha no envio');
@@ -141,7 +150,7 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasL
           {!resultado ? (
             <>
               <p>
-                <span className="font-semibold">{marcados}</span> produto(s) marcado(s) na filial {filial}.{' '}
+                <span className="font-semibold">{marcados}</span> {todasLojas ? `produto(s) marcado(s) na loja ${filial}` : 'marcação(ões) de preço nas lojas'}.{' '}
                 {destino === 'fila'
                   ? 'Os preços vão para a Lista de Atualização de Preço do Retaguarda, onde são conferidos e aplicados.'
                   : 'Os preços serão trocados direto no cadastro do produto (o Retaguarda não usa lista de atualização).'}
@@ -158,7 +167,7 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasL
               <p className="rounded border bg-muted/40 px-2 py-1.5 text-xs">
                 {todasLojas
                   ? <><b>Preço igual em todas as lojas</b>: a troca vale para todas as lojas que têm o produto.</>
-                  : <>Preço só da <b>loja {filial}</b>: as outras lojas não são alteradas.</>}
+                  : <><b>Preço por loja</b>: cada loja recebe o preço marcado nela (inclusive as marcadas nas linhas das outras lojas).</>}
               </p>
               {erro && <p className="text-xs text-red-700">{erro}</p>}
             </>

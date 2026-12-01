@@ -236,6 +236,7 @@ export interface GiroSimAjuste {
   aplicado?:       boolean;  // só em envio: o preço da filial já é o enviado
 }
 
+// Uma loja ativa do produto (outras_filiais=1), calculada com o preço/custo dela
 export interface GiroSimPrecoFilial {
   filial:      number;
   id_dadospro: number;
@@ -243,6 +244,20 @@ export interface GiroSimPrecoFilial {
   preco:       number;
   custo:       number;
   preco_esp:   number;
+  venda_30d?:        number;
+  margem_hoje?:      number;
+  margem_2027?:      number;
+  pis_cofins_pagar?: number;
+  cbs_pagar?:        number;
+  preco_sugerido?:   number | null;
+  variacao_perc?:    number | null;
+  impacto_mensal?:   number;
+  coef_fixo?:        number;
+  coef_preco?:       number;
+  rascunho?:         GiroSimAjuste | null;
+  envio?:            GiroSimAjuste | null;
+  alterado_retaguarda?: boolean;
+  motivo_alterado?:  string;
 }
 
 export interface GiroSimHistoricoItem extends GiroSimAjuste {
@@ -303,6 +318,8 @@ export interface GiroSimuladorCBSTotais {
   reajuste_medio_ponderado: number | null;
   // Ajustador de preço (MVC com GIRO_SIM_PRECO)
   ajuste_marcados?:          number;
+  ajuste_marcados_lojas?:    number;           // rascunhos de todas as lojas
+  filiais_ativas?:           number;
   ajuste_enviados?:          number;
   ajuste_alterados?:         number;
   ajustador_tabela_ok?:      boolean;

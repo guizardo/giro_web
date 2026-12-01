@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GiroSimuladorCBSItem, GiroSimuladorCBSTotais, GiroBeneficioCBS, CURVA_GIRO, GiroCenarioICMS,
-  GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos,
+  GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos, GiroSimPrecoFilial,
 } from '@/types/giro';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -16,7 +16,7 @@ import { useGiroInfiniteList } from '@/hooks/useGiroInfiniteList';
 import { downloadXlsx } from '@/lib/exportXlsx';
 import {
   ChevronUp, ChevronDown, ChevronsUpDown, ChevronRight, SlidersHorizontal, X, Search,
-  Loader2, Download, AlertTriangle, Play, CornerDownLeft, Send, CheckCheck, Store, Link2,
+  Loader2, Download, AlertTriangle, Play, CornerDownLeft, Send, CheckCheck, Link2,
 } from 'lucide-react';
 import {
   AjusteStatus, EnviarPrecosModal, HistoricoAjusteModal, margemNoPreco, parsePreco,
@@ -47,6 +47,27 @@ interface Parametros {
 interface Props {
   filialAtual: string;
 }
+
+// Uma linha de ajuste: o produto na loja da tela (principal) ou numa das outras lojas
+interface Linha {
+  filial:               number;
+  id_dadospro:          number;
+  cod_filial:           number;
+  preco:                number;
+  preco_sugerido:       number | null;
+  margem_hoje:          number;
+  margem_2027:          number;
+  coef_fixo?:           number;
+  coef_preco?:          number;
+  rascunho:             GiroSimAjuste | null;
+  envio:                GiroSimAjuste | null;
+  alterado_retaguarda?: boolean;
+  motivo_alterado?:     string;
+  cclasstrib:           string;
+  principal:            boolean;
+  loja?:                GiroSimPrecoFilial;
+}
+const chaveLinha = (l: { id_dadospro: number; cod_filial: number }) => `${l.id_dadospro}|${l.cod_filial}`;
 
 const PAGE_SIZE = 1000; // cada página recalcula a filial no backend: páginas grandes = menos recálculos
 const PARAM_PADRAO: Parametros = {
@@ -159,7 +180,6 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   const [filtroAjuste, setFiltroAjuste] = useState<FiltroAjuste>('');
   const [soSemClass, setSoSemClass]     = useState(false);
   const [soPerdeMargem, setSoPerdeMargem] = useState(false);
-  const [outrasLojas, setOutrasLojas]   = useState(false);
   const [showFilters, setShowFilters]   = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
@@ -169,16 +189,20 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   const [secoes, setSecoes] = useState<GiroSecaoGrupos[] | null>(null);
 
   // Ajustador: texto digitado, rascunhos gravados nesta sessão (sobrepõem a lista)
-  const [edits, setEdits]         = useState<Record<number, string>>({});
-  const [rascLocal, setRascLocal] = useState<Record<number, GiroSimAjuste | null>>({});
-  const [salvando, setSalvando]   = useState<Record<number, boolean>>({});
+  // chave = "id_dadospro|cod_filial" (a linha de cada loja)
+  const [edits, setEdits]         = useState<Record<string, string>>({});
+  const [rascLocal, setRascLocal] = useState<Record<string, GiroSimAjuste | null>>({});
+  const [salvando, setSalvando]   = useState<Record<string, boolean>>({});
   const [msgAjuste, setMsgAjuste] = useState<{ tipo: 'erro' | 'ok'; texto: string } | null>(null);
   const [lote, setLote]           = useState(false);
   const [enviarAberto, setEnviarAberto] = useState(false);
   const [historico, setHistorico] = useState<GiroSimuladorCBSItem | null>(null);
   const [refresh, setRefresh]     = useState(0);
-  // Tag "preço igual em todas as lojas": marcar/desmarcar numa loja marca todas
-  const [precoIgual, setPrecoIgual] = useState(true);
+  // Tag "preço igual em todas as lojas": null = da configuração; marcada à mão sobrepõe
+  const [precoIgualManual, setPrecoIgualManual] = useState<boolean | null>(null);
+  // Linhas das outras lojas: fechadas; abrem por produto (ou todas pelo botão)
+  const [lojasAbertas, setLojasAbertas]       = useState<Record<number, boolean>>({});
+  const [abrirTodasLojas, setAbrirTodasLojas] = useState(false);
 
   const consolidado = filialAtual === '0';
   const hasFilters = !!curva;
@@ -208,12 +232,12 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
     busca:            busca || undefined,
     beneficio:        beneficio || undefined,
     ajuste:           filtroAjuste || undefined,
-    outras_filiais:   outrasLojas ? '1' : undefined,
+    outras_filiais:   '1',   // sempre: cada produto traz as outras lojas ativas
     sem_cclasstrib:   soSemClass ? '1' : undefined,
     perde_margem:     soPerdeMargem ? '1' : undefined,
     order_by:         sortKey || undefined,
     order_dir:        sortKey ? sortDir : undefined,
-  })}`, [filialAtual, param, secao, grupoId, curva, busca, beneficio, filtroAjuste, outrasLojas, soSemClass, soPerdeMargem, sortKey, sortDir]);
+  })}`, [filialAtual, param, secao, grupoId, curva, busca, beneficio, filtroAjuste, soSemClass, soPerdeMargem, sortKey, sortDir]);
 
   // Mesmo produto em outra loja (linha de detalhe): mesmos parâmetros, filtrado pela busca
   const simPathFilial = useCallback((filial: number, buscaProduto: string) => `/api/giro/simulador-cbs${qs({
@@ -232,7 +256,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   })}`, [param]);
 
   const resetKey = [filialAtual, JSON.stringify(param), secao, grupoId, curva, busca, beneficio, filtroAjuste,
-    outrasLojas, soSemClass, soPerdeMargem, sortKey, sortDir, refresh].join('|');
+    soSemClass, soPerdeMargem, sortKey, sortDir, refresh].join('|');
 
   const { items, totais, loading, loadingMore, error, hasMore, scrollRef, sentinelRef, loadMore } =
     useGiroInfiniteList<GiroSimuladorCBSItem, GiroSimuladorCBSTotais>({
@@ -240,29 +264,62 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
     });
 
   // Lista recarregada: o que estava gravado localmente já veio do banco
-  useEffect(() => { setRascLocal({}); setEdits({}); setExpandido(null); }, [resetKey]);
+  useEffect(() => { setRascLocal({}); setEdits({}); setExpandido(null); setLojasAbertas({}); }, [resetKey]);
 
   const regimeSimples = !!totais?.regime_simples;
   const tabelaOk = !!totais?.ajustador_tabela_ok;
   // Liberado junto com o simulador; só aparece com o MVC que tem o ajustador
   const ajustador = totais?.ajustador_tabela_ok !== undefined;
   const podeEditar = ajustador && tabelaOk && !loading;
-  // CONFIG.PRECOS_FILIAIS = 0: o Retaguarda só trabalha com preço igual em todas
+  // Tag "preço igual em todas as lojas": começa pela configuração (CONFIG.PRECOS_FILIAIS
+  // = 0 = mesmo preço em todas) e pode ser trocada à mão em qualquer caso
   const precoUnicoConfig = (totais?.ajustador_precos_filiais ?? 0) === 0;
-  const todasLojas = precoUnicoConfig || precoIgual;
+  const todasLojas = precoIgualManual ?? precoUnicoConfig;
 
-  const rascunhoDe = useCallback((it: GiroSimuladorCBSItem): GiroSimAjuste | null =>
-    it.id_dadospro in rascLocal ? rascLocal[it.id_dadospro] : (it.rascunho ?? null), [rascLocal]);
+  // Linhas de ajuste de um produto: a loja da tela + as outras lojas ativas
+  const linhasDoProduto = useCallback((it: GiroSimuladorCBSItem): Linha[] => {
+    const principal: Linha = {
+      filial: Number(filialAtual), id_dadospro: it.id_dadospro, cod_filial: it.cod_filial,
+      preco: it.preco, preco_sugerido: it.preco_sugerido, margem_hoje: it.margem_hoje,
+      margem_2027: it.margem_2027, coef_fixo: it.coef_fixo, coef_preco: it.coef_preco,
+      rascunho: it.rascunho ?? null, envio: it.envio ?? null,
+      alterado_retaguarda: it.alterado_retaguarda, motivo_alterado: it.motivo_alterado,
+      cclasstrib: it.cclasstrib, principal: true,
+    };
+    const outras: Linha[] = (it.precos_filiais ?? [])
+      .filter(f => String(f.filial) !== filialAtual)
+      .map(f => ({
+        filial: f.filial, id_dadospro: f.id_dadospro, cod_filial: f.cod_filial,
+        preco: f.preco, preco_sugerido: f.preco_sugerido ?? null, margem_hoje: f.margem_hoje ?? 0,
+        margem_2027: f.margem_2027 ?? 0, coef_fixo: f.coef_fixo, coef_preco: f.coef_preco,
+        rascunho: f.rascunho ?? null, envio: f.envio ?? null,
+        alterado_retaguarda: f.alterado_retaguarda, motivo_alterado: f.motivo_alterado,
+        cclasstrib: it.cclasstrib, principal: false, loja: f,
+      }));
+    return [principal, ...outras];
+  }, [filialAtual]);
 
-  // Marcados = total do backend + o que mudou nesta sessão
-  const marcados = useMemo(() => {
-    let n = totais?.ajuste_marcados ?? 0;
+  const rascunhoDe = useCallback((l: Linha): GiroSimAjuste | null => {
+    const k = chaveLinha(l);
+    return k in rascLocal ? rascLocal[k] : (l.rascunho ?? null);
+  }, [rascLocal]);
+
+  // Marcados = total do backend + o que mudou nesta sessão. Preço igual: só a loja da
+  // tela (o envio leva para todas); preço por loja: as marcações de todas as lojas.
+  const [marcados, marcadosTela] = useMemo(() => {
+    let n = todasLojas ? (totais?.ajuste_marcados ?? 0) : (totais?.ajuste_marcados_lojas ?? totais?.ajuste_marcados ?? 0);
+    let nTela = totais?.ajuste_marcados ?? 0;
     for (const it of items) {
-      if (!(it.id_dadospro in rascLocal)) continue;
-      n += (rascLocal[it.id_dadospro] ? 1 : 0) - (it.rascunho ? 1 : 0);
+      for (const l of linhasDoProduto(it)) {
+        const k = chaveLinha(l);
+        if (!(k in rascLocal)) continue;
+        const d = (rascLocal[k] ? 1 : 0) - (l.rascunho ? 1 : 0);
+        if (l.principal) nTela += d;
+        if (l.principal || !todasLojas) n += d;
+      }
     }
-    return Math.max(0, n);
-  }, [totais, items, rascLocal]);
+    return [Math.max(0, n), Math.max(0, nTela)];
+  }, [totais, items, rascLocal, todasLojas, linhasDoProduto]);
 
   const grupos = useMemo(() => secoes?.find(s => String(s.codigo) === secao)?.grupos ?? [], [secoes, secao]);
 
@@ -274,104 +331,134 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
     }
   };
 
-  // Grava (preço > 0) ou descarta (preço 0) rascunhos no GIRO_SIM_PRECO
-  const gravar = useCallback(async (lista: { item: GiroSimuladorCBSItem; preco: number }[]) => {
+  // Grava (preço > 0) ou descarta (preço 0) rascunhos no GIRO_SIM_PRECO, uma chamada
+  // por loja. Preço igual em todas: o MVC replica (ou remove) nas outras lojas do
+  // produto; aqui a tela espelha o mesmo resultado nas linhas carregadas.
+  const gravar = useCallback(async (lista: { linha: Linha; preco: number; irmas: Linha[] }[]) => {
     if (lista.length === 0) return;
-    const ids = lista.map(l => l.item.id_dadospro);
-    setSalvando(s => ({ ...s, ...Object.fromEntries(ids.map(id => [id, true])) }));
+    const chaves = lista.map(l => chaveLinha(l.linha));
+    setSalvando(s => ({ ...s, ...Object.fromEntries(chaves.map(k => [k, true])) }));
     setMsgAjuste(null);
+    const porLoja = new Map<number, typeof lista>();
+    for (const l of lista) porLoja.set(l.linha.filial, [...(porLoja.get(l.linha.filial) ?? []), l]);
     try {
-      for (let i = 0; i < lista.length; i += 500) {
-        const parte = lista.slice(i, i + 500);
-        const resp = await apiFetchClient<GiroSimPrecosResponse>('/api/giro/simulador-cbs/precos', {
-          method: 'POST',
-          body: JSON.stringify({
-            filial:           Number(filialAtual),
-            cenario:          param.cenario,
-            aliquota_cbs:     num(param.aliquota, 11.3),
-            aliquota_ibs_uf:  num(param.ibsUf, 0.05),
-            aliquota_ibs_mun: num(param.ibsMun, 0.05),
-            margem_alvo:      toNum(param.margemAlvo) ? num(param.margemAlvo, 0) : null,
-            todas_filiais:    todasLojas,   // marca (ou desmarca) o mesmo preço nas outras lojas
-            itens: parte.map(({ item, preco }) => ({
-              id_dadospro:    item.id_dadospro,
-              cod_filial:     item.cod_filial,
-              preco_novo:     preco,
-              preco_sugerido: item.preco_sugerido,
-              margem_hoje:    item.margem_hoje,
-              margem_2027:    item.margem_2027,
-              margem_nova:    preco > 0 ? margemNoPreco(item, preco) : null,
-              cclasstrib:     item.cclasstrib,
-            })),
-          }),
-        });
-        if (!resp.ok) throw new Error(resp.erro || 'Falha ao gravar');
-        const idSim = new Map((resp.itens ?? []).map(x => [x.id_dadospro, x.id]));
-        const falhas = new Set((resp.erros ?? []).map(e => e.id_dadospro));
-        const agora = new Date().toISOString();
-        setRascLocal(r => {
-          const novo = { ...r };
-          for (const { item, preco } of parte) {
-            if (falhas.has(item.id_dadospro)) continue;
-            novo[item.id_dadospro] = preco > 0 ? {
-              id: idSim.get(item.id_dadospro) ?? 0, situacao: 'R', preco_novo: preco,
-              preco_sugerido: item.preco_sugerido ?? 0, margem_nova: margemNoPreco(item, preco) ?? 0,
-              preco_simulado: item.preco, data_hora: agora, usuario: 0, data_envio: null,
-              usuario_envio: 0, circular_digito: 0, filial_origem: Number(filialAtual),
-            } : null;
+      for (const [loja, itensLoja] of Array.from(porLoja.entries())) {
+        for (let i = 0; i < itensLoja.length; i += 500) {
+          const parte = itensLoja.slice(i, i + 500);
+          const resp = await apiFetchClient<GiroSimPrecosResponse>('/api/giro/simulador-cbs/precos', {
+            method: 'POST',
+            body: JSON.stringify({
+              filial:           loja,
+              cenario:          param.cenario,
+              aliquota_cbs:     num(param.aliquota, 11.3),
+              aliquota_ibs_uf:  num(param.ibsUf, 0.05),
+              aliquota_ibs_mun: num(param.ibsMun, 0.05),
+              margem_alvo:      toNum(param.margemAlvo) ? num(param.margemAlvo, 0) : null,
+              todas_filiais:    todasLojas,   // marca (ou desmarca) o mesmo preço nas outras lojas
+              itens: parte.map(({ linha, preco }) => ({
+                id_dadospro:    linha.id_dadospro,
+                cod_filial:     linha.cod_filial,
+                preco_novo:     preco,
+                preco_sugerido: linha.preco_sugerido,
+                margem_hoje:    linha.margem_hoje,
+                margem_2027:    linha.margem_2027,
+                margem_nova:    preco > 0 ? margemNoPreco(linha, preco) : null,
+                cclasstrib:     linha.cclasstrib,
+              })),
+            }),
+          });
+          if (!resp.ok) throw new Error(resp.erro || 'Falha ao gravar');
+          const idSim = new Map((resp.itens ?? []).map(x => [`${x.id_dadospro}|${x.cod_filial}`, x.id]));
+          const falhas = new Set((resp.erros ?? []).map(e => e.id_dadospro));
+          const replicou = todasLojas && resp.todas_filiais === true;
+          const agora = new Date().toISOString();
+          const rascunhoNovo = (l: Linha, preco: number, id: number): GiroSimAjuste => ({
+            id, situacao: 'R', preco_novo: preco,
+            preco_sugerido: l.preco_sugerido ?? 0, margem_nova: margemNoPreco(l, preco) ?? 0,
+            preco_simulado: l.preco, data_hora: agora, usuario: 0, data_envio: null,
+            usuario_envio: 0, circular_digito: 0, filial_origem: loja,
+          });
+          setRascLocal(r => {
+            const novo = { ...r };
+            for (const { linha, preco, irmas } of parte) {
+              if (falhas.has(linha.id_dadospro)) continue;
+              const k = chaveLinha(linha);
+              novo[k] = preco > 0 ? rascunhoNovo(linha, preco, idSim.get(k) ?? 0) : null;
+              if (!replicou) continue;
+              // mesmo resultado do MVC: loja que já está no preço novo fica sem marcação
+              for (const irma of irmas) {
+                if (chaveLinha(irma) === k) continue;
+                novo[chaveLinha(irma)] = preco > 0 && Math.abs(irma.preco - preco) >= 0.005
+                  ? rascunhoNovo(irma, preco, 0) : null;
+              }
+            }
+            return novo;
+          });
+          setEdits(e => {
+            const novo = { ...e };
+            for (const { linha } of parte) if (!falhas.has(linha.id_dadospro)) delete novo[chaveLinha(linha)];
+            return novo;
+          });
+          if (resp.erros?.length) {
+            setMsgAjuste({ tipo: 'erro', texto: resp.erros.map(e => `${e.id_dadospro}: ${e.erro}`).join(' · ') });
+          } else if (todasLojas && resp.todas_filiais === undefined) {
+            setMsgAjuste({ tipo: 'erro', texto: 'O servidor da empresa ainda não marca o preço nas outras lojas (atualizar o MVC). A marcação ficou só nesta loja.' });
           }
-          return novo;
-        });
-        setEdits(e => {
-          const novo = { ...e };
-          for (const { item } of parte) if (!falhas.has(item.id_dadospro)) delete novo[item.id_dadospro];
-          return novo;
-        });
-        if (resp.erros?.length) {
-          setMsgAjuste({ tipo: 'erro', texto: resp.erros.map(e => `${e.id_dadospro}: ${e.erro}`).join(' · ') });
-        } else if (todasLojas && resp.todas_filiais === undefined) {
-          setMsgAjuste({ tipo: 'erro', texto: 'O servidor da empresa ainda não marca o preço nas outras lojas (atualizar o MVC). A marcação ficou só nesta loja.' });
         }
       }
     } catch (e) {
       setMsgAjuste({ tipo: 'erro', texto: e instanceof Error ? e.message : String(e) });
     } finally {
-      setSalvando(s => { const n = { ...s }; for (const id of ids) delete n[id]; return n; });
+      setSalvando(s => { const n = { ...s }; for (const k of chaves) delete n[k]; return n; });
     }
-  }, [filialAtual, param, todasLojas]);
+  }, [param, todasLojas]);
 
-  const confirmarEdicao = (item: GiroSimuladorCBSItem) => {
-    const texto = edits[item.id_dadospro];
+  const confirmarEdicao = (linha: Linha, irmas: Linha[]) => {
+    const k = chaveLinha(linha);
+    const texto = edits[k];
     if (texto === undefined) return;
-    const rasc = rascunhoDe(item);
+    const rasc = rascunhoDe(linha);
     const preco = texto.trim() === '' ? 0 : parsePreco(texto);
     if (preco == null || preco < 0) {
       setMsgAjuste({ tipo: 'erro', texto: `Preço inválido: ${texto}` });
       return;
     }
     if ((preco === 0 && !rasc) || (rasc && Math.abs(rasc.preco_novo - preco) < 0.005)) {
-      setEdits(e => { const n = { ...e }; delete n[item.id_dadospro]; return n; });
+      setEdits(e => { const n = { ...e }; delete n[k]; return n; });
       return;
     }
-    gravar([{ item, preco }]);
+    gravar([{ linha, preco, irmas }]);
   };
 
+  // Preço igual: o sugerido da loja da tela vale para todas. Preço por loja: cada loja
+  // (linhas das outras lojas inclusive) recebe o próprio sugerido.
   const marcarSugeridos = async () => {
-    const alvo = items.filter(it => it.preco_sugerido != null && !rascunhoDe(it)
-      && Math.abs((it.preco_sugerido ?? 0) - it.preco) >= 0.005);
+    const alvo: { linha: Linha; preco: number; irmas: Linha[] }[] = [];
+    for (const it of items) {
+      const linhas = linhasDoProduto(it);
+      for (const l of linhas) {
+        if (todasLojas && !l.principal) continue;
+        if (l.preco_sugerido == null || rascunhoDe(l) || Math.abs(l.preco_sugerido - l.preco) < 0.005) continue;
+        alvo.push({ linha: l, preco: l.preco_sugerido, irmas: linhas });
+      }
+    }
     if (alvo.length === 0) { setMsgAjuste({ tipo: 'ok', texto: 'Nenhum produto carregado com preço sugerido diferente do atual e sem marcação.' }); return; }
-    if (!window.confirm(`Marcar o preço sugerido como preço novo em ${alvo.length} produto(s) carregado(s)?\nNada é enviado ao Retaguarda até clicar em "Enviar".`)) return;
+    if (!window.confirm(`Marcar o preço sugerido como preço novo em ${alvo.length} ${todasLojas ? 'produto(s) (em todas as lojas)' : 'linha(s) de loja'}?\nNada é enviado ao Retaguarda até clicar em "Enviar".`)) return;
     setLote(true);
-    await gravar(alvo.map(item => ({ item, preco: item.preco_sugerido as number })));
+    await gravar(alvo);
     setLote(false);
   };
 
   const desmarcarCarregados = async () => {
-    const alvo = items.filter(it => rascunhoDe(it));
+    const alvo: { linha: Linha; preco: number; irmas: Linha[] }[] = [];
+    for (const it of items) {
+      const linhas = linhasDoProduto(it);
+      for (const l of linhas) if (rascunhoDe(l)) alvo.push({ linha: l, preco: 0, irmas: linhas });
+    }
     if (alvo.length === 0) return;
-    if (!window.confirm(`Descartar a marcação de ${alvo.length} produto(s) carregado(s)?`)) return;
+    if (!window.confirm(`Descartar ${alvo.length} marcação(ões) de preço carregada(s)?`)) return;
     setLote(true);
-    await gravar(alvo.map(item => ({ item, preco: 0 })));
+    await gravar(alvo);
     setLote(false);
   };
 
@@ -389,7 +476,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
       ...(ajustador ? ['Preço novo', 'Margem nova (%)', 'Situação ajuste'] : []),
     ];
     const rows = items.map(d => {
-      const rasc = rascunhoDe(d);
+      const rasc = rascunhoDe(linhasDoProduto(d)[0]);
       const situacao = d.alterado_retaguarda ? 'Alterado no Retaguarda' : rasc ? 'Marcado'
         : d.envio ? (d.envio.situacao === 'F' ? 'Enviado p/ fila' : 'Trocado') : '';
       return [
@@ -408,7 +495,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
     );
     downloadXlsx(`simulador_cbs_ibs_2027_filial_${filialAtual}.xlsx`, headers, rows, 'Simulador CBS IBS');
     setExportando(false);
-  }, [exportando, hasMore, loading, loadingMore, items, filialAtual, param, loadMore, ajustador, rascunhoDe]);
+  }, [exportando, hasMore, loading, loadingMore, items, filialAtual, param, loadMore, ajustador, rascunhoDe, linhasDoProduto]);
 
   if (consolidado) {
     return (
@@ -563,22 +650,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                   ? 'Envio troca o preço direto no cadastro do produto'
                   : 'Envio coloca o preço na Lista de Atualização de Preço do Retaguarda'}
               </span>
-              <button
-                onClick={() => !precoUnicoConfig && setPrecoIgual(v => !v)}
-                disabled={precoUnicoConfig}
-                title={precoUnicoConfig
-                  ? 'O Retaguarda está configurado com o mesmo preço em todas as filiais (CONFIG.PRECOS_FILIAIS = 0)'
-                  : todasLojas
-                  ? 'Ligado: o preço marcado (ou desmarcado) nesta loja vale para todas as lojas e o envio troca em todas. Clique para trabalhar só nesta loja.'
-                  : 'Desligado: a marcação e o envio valem só para esta loja. Clique para usar o mesmo preço em todas as lojas.'}
-                className={`inline-flex items-center gap-1 h-7 px-2 rounded-full border font-semibold ${todasLojas
-                  ? 'border-indigo-600 bg-indigo-600 text-white'
-                  : 'border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-100'} ${precoUnicoConfig ? 'cursor-default' : ''}`}>
-                <Link2 className="h-3.5 w-3.5" />
-                {todasLojas ? 'Preço igual em todas as lojas' : `Preço só da loja ${filialAtual}`}
-              </button>
               <span className="inline-flex rounded-md border border-indigo-200 overflow-hidden bg-white">
-                {([['', 'Todos'], ['marcados', `Marcados (${marcados})`], ['enviados', `Enviados (${t?.ajuste_enviados ?? 0})`],
+                {([['', 'Todos'], ['marcados', `Marcados (${marcadosTela})`], ['enviados', `Enviados (${t?.ajuste_enviados ?? 0})`],
                    ['alterados', `Alterados no Retaguarda (${t?.ajuste_alterados ?? 0})`]] as [FiltroAjuste, string][]).map(([v, label]) => (
                   <button key={v || 'todos'} onClick={() => setFiltroAjuste(v)}
                     className={`h-7 px-2 border-r last:border-0 ${filtroAjuste === v ? 'bg-indigo-600 text-white' : v === 'alterados' && (t?.ajuste_alterados ?? 0) > 0 ? 'text-red-700' : 'text-muted-foreground hover:text-foreground'}`}>
@@ -685,11 +758,25 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
           ))}
         </div>
 
-        <label className="inline-flex items-center gap-1.5 h-9 px-2 text-xs border rounded-md cursor-pointer select-none text-muted-foreground hover:text-foreground"
-          title="Mostra, abaixo de cada produto, o preço dele nas outras filiais">
-          <input type="checkbox" checked={outrasLojas} onChange={e => setOutrasLojas(e.target.checked)} />
-          <Store className="h-3.5 w-3.5" /> Preços das outras lojas
-        </label>
+        {ajustador && (
+          <label
+            title={`${todasLojas
+              ? 'Marcado: o preço marcado (ou desmarcado) numa loja vale para todas as lojas, inclusive as inativas, e o envio troca em todas. Desmarque para trabalhar o preço de cada loja.'
+              : 'Desmarcado: cada loja tem o seu preço novo (abra as lojas do produto para editar cada uma). Marque para usar o mesmo preço em todas.'}\nConfiguração do Retaguarda: ${precoUnicoConfig ? 'mesmo preço em todas as filiais' : 'preço por filial'} (CONFIG.PRECOS_FILIAIS = ${totais?.ajustador_precos_filiais ?? 0}).`}
+            className={`inline-flex items-center gap-1.5 h-9 px-2 text-xs border rounded-md cursor-pointer select-none ${todasLojas ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
+            <input type="checkbox" checked={todasLojas}
+              onChange={e => setPrecoIgualManual(e.target.checked)} />
+            <Link2 className="h-3.5 w-3.5" /> Preço igual em todas as lojas
+          </label>
+        )}
+        {(t?.filiais_ativas ?? 0) > 1 && (
+          <button onClick={() => { setAbrirTodasLojas(v => !v); setLojasAbertas({}); }}
+            title="Mostra (ou esconde), embaixo de cada produto, uma linha por loja ativa com o cálculo, o sugerido e o preço novo da loja"
+            className={`inline-flex items-center gap-1.5 h-9 px-2 text-xs border rounded-md ${abrirTodasLojas ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
+            <ChevronRight className={`h-3.5 w-3.5 transition-transform ${abrirTodasLojas ? 'rotate-90' : ''}`} />
+            {abrirTodasLojas ? 'Fechar lojas' : 'Abrir lojas de todos'}
+          </button>
+        )}
 
         <button
           onClick={() => setShowFilters(v => !v)}
@@ -768,18 +855,102 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
               {items.length === 0 ? (
                 <tr><td colSpan={colSpan} className="text-center text-muted-foreground py-12">{loading ? 'Calculando...' : 'Nenhum produto encontrado'}</td></tr>
               ) : items.map((item) => {
-                const rasc = rascunhoDe(item);
-                const texto = edits[item.id_dadospro];
-                const precoTela = texto !== undefined ? parsePreco(texto) : rasc?.preco_novo ?? null;
-                const margemNova = precoTela != null && precoTela > 0 ? margemNoPreco(item, precoTela) : null;
-                const lojas = (item.precos_filiais ?? []).map(f => ({ filial: f.filial, preco: f.preco }));
-                const outras = lojas.filter(f => String(f.filial) !== filialAtual);
+                const linhas = linhasDoProduto(item);
+                const lojasAbas = linhas.map(l => ({ filial: l.filial, preco: l.preco }));
                 const aberto = expandido?.id === item.id_dadospro ? expandido : null;
                 const td = 'py-1 px-1.5 border-b';
+
+                // Preço novo / margem nova / situação de uma linha (loja da tela ou outra)
+                const celulasAjuste = (l: Linha) => {
+                  const k = chaveLinha(l);
+                  const rasc = rascunhoDe(l);
+                  const texto = edits[k];
+                  const precoTela = texto !== undefined ? parsePreco(texto) : rasc?.preco_novo ?? null;
+                  const margemNova = precoTela != null && precoTela > 0 ? margemNoPreco(l, precoTela) : null;
+                  return (
+                    <>
+                      <td className="py-0.5 px-1.5 border-b border-l bg-indigo-50/30">
+                        <div className="flex items-center justify-end gap-0.5">
+                          <input
+                            value={texto ?? (rasc ? fmt2(rasc.preco_novo) : '')}
+                            placeholder={l.preco_sugerido != null ? fmt2(l.preco_sugerido) : ''}
+                            disabled={!podeEditar || !!salvando[k]}
+                            title={todasLojas ? 'Preço igual em todas as lojas: vale para todas' : `Preço novo da loja ${l.filial}`}
+                            onChange={e => setEdits(ed => ({ ...ed, [k]: e.target.value }))}
+                            onBlur={() => confirmarEdicao(l, linhas)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                              if (e.key === 'Escape') setEdits(ed => { const n = { ...ed }; delete n[k]; return n; });
+                            }}
+                            className={`w-[4.5rem] h-6 rounded border px-1 text-right font-mono text-xs bg-white outline-none focus:border-indigo-500 disabled:opacity-60 ${rasc ? 'border-indigo-400 font-semibold' : 'border-input'}`}
+                          />
+                          {salvando[k] ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                          ) : l.preco_sugerido != null && !rasc ? (
+                            <button title={todasLojas ? 'Usar o preço sugerido (em todas as lojas)' : 'Usar o preço sugerido'} disabled={!podeEditar}
+                              onClick={() => gravar([{ linha: l, preco: l.preco_sugerido as number, irmas: linhas }])}
+                              className="h-5 w-5 inline-flex items-center justify-center rounded text-indigo-700 hover:bg-indigo-100 disabled:opacity-40">
+                              <CornerDownLeft className="h-3.5 w-3.5" />
+                            </button>
+                          ) : rasc ? (
+                            <button title={todasLojas ? 'Desmarcar (em todas as lojas)' : 'Desmarcar'} disabled={!podeEditar}
+                              onClick={() => gravar([{ linha: l, preco: 0, irmas: linhas }])}
+                              className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted disabled:opacity-40">
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          ) : <span className="w-5" />}
+                        </div>
+                      </td>
+                      <td className={`${td} text-right bg-indigo-50/30`}>
+                        {margemNova != null ? <MargemCell value={margemNova} base={l.margem_hoje} /> : <span className="text-muted-foreground">—</span>}
+                      </td>
+                      <td className={`${td} bg-indigo-50/30`}>
+                        <AjusteStatus
+                          item={l}
+                          rascunho={rasc}
+                          filialAtual={l.filial}
+                          onHistorico={() => setHistorico(item)}
+                          onRegravar={rasc && podeEditar ? () => gravar([{ linha: l, preco: rasc.preco_novo, irmas: linhas }]) : undefined}
+                        />
+                      </td>
+                    </>
+                  );
+                };
+
+                const botaoPreco = (l: Linha) => {
+                  const sel = aberto?.filial === l.filial;
+                  return (
+                    <button onClick={() => abrirDetalhe(item.id_dadospro, l.filial)}
+                      title={`Ver o cálculo completo da loja ${l.filial} embaixo do produto`}
+                      className={`inline-flex items-center gap-0.5 rounded px-1 font-mono hover:bg-indigo-100 hover:text-indigo-900 ${sel ? 'bg-indigo-600 text-white hover:bg-indigo-700 hover:text-white' : 'text-indigo-900 underline decoration-dotted underline-offset-2'}`}>
+                      <ChevronRight className={`h-3 w-3 transition-transform ${sel ? 'rotate-90' : ''}`} />
+                      {fmt2(l.preco)}
+                    </button>
+                  );
+                };
+
+                const principal = linhas[0];
+                const outrasLinhas = linhas.slice(1);
+                const lojasVisiveis = outrasLinhas.length > 0 && (abrirTodasLojas || !!lojasAbertas[item.id_dadospro]);
+                // resumo das outras lojas no botão (visível com as lojas fechadas)
+                const nMarcadasOutras = outrasLinhas.filter(l => rascunhoDe(l)).length;
+                const nPrecoDiferente = outrasLinhas.filter(l => Math.abs(l.preco - item.preco) >= 0.005).length;
                 return (
                 <Fragment key={item.id_dadospro}>
                 <tr className={`hover:bg-muted/40 ${aberto ? 'bg-indigo-50/60' : item.alterado_retaguarda ? 'bg-red-50/70' : item.beneficio === 'perdeu' ? 'bg-red-50/50' : item.beneficio === 'ganhou' ? 'bg-green-50/50' : ''}`}>
-                  <td className={`${td} font-medium max-w-[280px]`} title={`${item.cod_pro ? item.cod_pro + ' · ' : ''}${item.produto} · ${item.secao} · ${item.grupo}`}>
+                  <td className={`${td} font-medium max-w-[300px]`} title={`${item.cod_pro ? item.cod_pro + ' · ' : ''}${item.produto} · ${item.secao} · ${item.grupo}`}>
+                    <div className="flex items-center gap-1 min-w-0">
+                    {outrasLinhas.length > 0 && (
+                      <button
+                        onClick={() => setLojasAbertas(a => ({ ...a, [item.id_dadospro]: !lojasVisiveis }))}
+                        title={`${lojasVisiveis ? 'Fechar' : 'Abrir'} as outras ${outrasLinhas.length} loja(s) do produto${nPrecoDiferente ? ` · ${nPrecoDiferente} com preço diferente` : ''}${nMarcadasOutras ? ` · ${nMarcadasOutras} com preço marcado` : ''}`}
+                        className={`shrink-0 inline-flex items-center gap-0.5 rounded border px-1 h-5 text-[10px] font-semibold ${lojasVisiveis ? 'border-indigo-500 bg-indigo-600 text-white' : nMarcadasOutras ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : nPrecoDiferente ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-gray-200 text-muted-foreground hover:bg-muted'}`}>
+                        <ChevronRight className={`h-3 w-3 transition-transform ${lojasVisiveis ? 'rotate-90' : ''}`} />
+                        {outrasLinhas.length + 1}L
+                        {nMarcadasOutras > 0 && <span title="Lojas com preço marcado">·{nMarcadasOutras}✓</span>}
+                        {nPrecoDiferente > 0 && !nMarcadasOutras && <span title="Lojas com preço diferente">≠</span>}
+                      </button>
+                    )}
                     <div className="truncate">
                       {item.cod_pro && <span className="mr-1 font-mono font-normal text-[10px] text-muted-foreground">{item.cod_pro}</span>}
                       {item.produto}
@@ -787,22 +958,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                         <span className="ml-1 rounded bg-indigo-50 border border-indigo-200 px-1 text-[9px] font-semibold text-indigo-700" title="Última compra de fornecedor do Simples: crédito de CBS/IBS reduzido">SN</span>
                       )}
                     </div>
-                    {outrasLojas && outras.length > 0 && (
-                      <div className="mt-0.5 flex flex-wrap gap-1 font-normal">
-                        {outras.map(f => {
-                          const diferente = Math.abs(f.preco - item.preco) >= 0.005;
-                          const sel = aberto?.filial === f.filial;
-                          return (
-                            <button key={f.filial} onClick={() => abrirDetalhe(item.id_dadospro, f.filial)}
-                              title={`Loja ${f.filial}: preço ${fmt2(f.preco)} · clique para ver o cálculo desta loja`}
-                              className={`rounded border px-1 font-mono text-[10px] ${sel ? 'border-indigo-600 bg-indigo-600 text-white'
-                                : diferente ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-gray-200 text-muted-foreground hover:bg-muted'}`}>
-                              L{f.filial} {fmt2(f.preco)}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
+                    </div>
                   </td>
                   <td className={td}><CurvaBadge curva={item.curva} /></td>
                   <td className={td}>
@@ -816,13 +972,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                   </td>
                   <td className={td}><BeneficioBadge beneficio={item.beneficio} /></td>
                   <td className={`${td} text-right font-mono`}>{fmt2(item.venda_30d)}</td>
-                  <td className={`${td} text-right`}>
-                    <button onClick={() => abrirDetalhe(item.id_dadospro, Number(filialAtual))}
-                      title="Ver o cálculo completo embaixo do produto"
-                      className={`inline-flex items-center gap-0.5 rounded px-1 font-mono hover:bg-indigo-100 hover:text-indigo-900 ${aberto?.filial === Number(filialAtual) ? 'bg-indigo-600 text-white hover:bg-indigo-700 hover:text-white' : 'text-indigo-900 underline decoration-dotted underline-offset-2'}`}>
-                      <ChevronRight className={`h-3 w-3 transition-transform ${aberto ? 'rotate-90' : ''}`} />
-                      {fmt2(item.preco)}
-                    </button>
+                  <td className={`${td} text-right whitespace-nowrap`}>
+                    {linhas.length > 1 && <span className="mr-0.5 font-mono text-[10px] text-muted-foreground">L{filialAtual}</span>}
+                    {botaoPreco(principal)}
                   </td>
                   <td className={`${td} text-right border-l`}><MargemCell value={item.margem_hoje} /></td>
                   <td className={`${td} text-right font-mono text-muted-foreground`}>{fmt2(item.pis_cofins_pagar)}</td>
@@ -834,57 +986,41 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                   <td className={`${td} text-right font-mono ${(item.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (item.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
                     {item.variacao_perc != null ? `${item.variacao_perc > 0 ? '+' : ''}${fmtPct(item.variacao_perc)}` : '—'}
                   </td>
-                  {ajustador && (
-                    <>
-                      <td className="py-0.5 px-1.5 border-b border-l bg-indigo-50/30">
-                        <div className="flex items-center justify-end gap-0.5">
-                          <input
-                            value={texto ?? (rasc ? fmt2(rasc.preco_novo) : '')}
-                            placeholder={item.preco_sugerido != null ? fmt2(item.preco_sugerido) : ''}
-                            disabled={!podeEditar || !!salvando[item.id_dadospro]}
-                            onChange={e => setEdits(ed => ({ ...ed, [item.id_dadospro]: e.target.value }))}
-                            onBlur={() => confirmarEdicao(item)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                              if (e.key === 'Escape') setEdits(ed => { const n = { ...ed }; delete n[item.id_dadospro]; return n; });
-                            }}
-                            className={`w-[4.5rem] h-6 rounded border px-1 text-right font-mono text-xs bg-white outline-none focus:border-indigo-500 disabled:opacity-60 ${rasc ? 'border-indigo-400 font-semibold' : 'border-input'}`}
-                          />
-                          {salvando[item.id_dadospro] ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                          ) : item.preco_sugerido != null && !rasc ? (
-                            <button title={todasLojas ? 'Usar o preço sugerido (em todas as lojas)' : 'Usar o preço sugerido'} disabled={!podeEditar}
-                              onClick={() => gravar([{ item, preco: item.preco_sugerido as number }])}
-                              className="h-5 w-5 inline-flex items-center justify-center rounded text-indigo-700 hover:bg-indigo-100 disabled:opacity-40">
-                              <CornerDownLeft className="h-3.5 w-3.5" />
-                            </button>
-                          ) : rasc ? (
-                            <button title={todasLojas ? 'Desmarcar (em todas as lojas)' : 'Desmarcar'} disabled={!podeEditar}
-                              onClick={() => gravar([{ item, preco: 0 }])}
-                              className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted disabled:opacity-40">
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          ) : <span className="w-5" />}
-                        </div>
-                      </td>
-                      <td className={`${td} text-right bg-indigo-50/30`}>
-                        {margemNova != null ? <MargemCell value={margemNova} base={item.margem_hoje} /> : <span className="text-muted-foreground">—</span>}
-                      </td>
-                      <td className={`${td} bg-indigo-50/30`}>
-                        <AjusteStatus
-                          item={item}
-                          rascunho={rasc}
-                          filialAtual={Number(filialAtual)}
-                          onHistorico={() => setHistorico(item)}
-                          onRegravar={rasc && podeEditar ? () => gravar([{ item, preco: rasc.preco_novo }]) : undefined}
-                        />
-                      </td>
-                    </>
-                  )}
+                  {ajustador && celulasAjuste(principal)}
                   <td className={`${td} text-right font-mono border-l ${item.impacto_mensal < -0.005 ? 'text-red-600' : item.impacto_mensal > 0.005 ? 'text-green-700' : ''}`}>
                     {fmt2(item.impacto_mensal)}
                   </td>
                 </tr>
+                {/* Outras lojas ativas do produto: mesmo cálculo com o preço/custo de cada uma */}
+                {lojasVisiveis && outrasLinhas.map(l => {
+                  const f = l.loja as GiroSimPrecoFilial;
+                  const diferente = Math.abs(l.preco - item.preco) >= 0.005;
+                  return (
+                    <tr key={`${item.id_dadospro}-L${l.filial}`} className="bg-slate-50/70 text-muted-foreground hover:bg-muted/40">
+                      <td className={`${td} pl-5 text-[11px]`} colSpan={4}>
+                        <span className="text-foreground/70">↳ Loja {l.filial}</span>
+                        {diferente && <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 text-[9px] font-semibold text-amber-800" title="Preço diferente da loja da tela">preço diferente</span>}
+                      </td>
+                      <td className={`${td} text-right font-mono`}>{f.venda_30d != null ? fmt2(f.venda_30d) : '—'}</td>
+                      <td className={`${td} text-right whitespace-nowrap`}>
+                        <span className="mr-0.5 font-mono text-[10px]">L{l.filial}</span>
+                        {botaoPreco(l)}
+                      </td>
+                      <td className={`${td} text-right border-l`}>{f.margem_hoje != null ? <MargemCell value={f.margem_hoje} /> : '—'}</td>
+                      <td className={`${td} text-right font-mono`}>{f.pis_cofins_pagar != null ? fmt2(f.pis_cofins_pagar) : '—'}</td>
+                      <td className={`${td} text-right font-mono border-l`}>{f.cbs_pagar != null ? fmt2(f.cbs_pagar) : '—'}</td>
+                      <td className={`${td} text-right`}>{f.margem_2027 != null ? <MargemCell value={f.margem_2027} base={f.margem_hoje} /> : '—'}</td>
+                      <td className={`${td} text-right font-mono font-semibold text-foreground border-l`}>{f.preco_sugerido != null ? fmt2(f.preco_sugerido) : '—'}</td>
+                      <td className={`${td} text-right font-mono ${(f.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (f.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
+                        {f.variacao_perc != null ? `${f.variacao_perc > 0 ? '+' : ''}${fmtPct(f.variacao_perc)}` : '—'}
+                      </td>
+                      {ajustador && celulasAjuste(l)}
+                      <td className={`${td} text-right font-mono border-l ${(f.impacto_mensal ?? 0) < -0.005 ? 'text-red-600' : (f.impacto_mensal ?? 0) > 0.005 ? 'text-green-700' : ''}`}>
+                        {f.impacto_mensal != null ? fmt2(f.impacto_mensal) : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {aberto && (
                   <tr>
                     <td colSpan={colSpan} className="border-b p-0">
@@ -892,8 +1028,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                         item={item}
                         filialAtual={Number(filialAtual)}
                         filialSel={aberto.filial}
-                        lojas={lojas}
-                        rascunho={rasc}
+                        lojas={lojasAbas}
+                        rascunho={rascunhoDe(principal)}
                         simPath={simPathFilial}
                         onTrocarLoja={(f) => setExpandido({ id: item.id_dadospro, filial: f })}
                         onFechar={() => setExpandido(null)}
