@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 import {
   GiroSimuladorCBSItem, GiroSimAjuste, GiroSimEnvioResponse, GiroSimEnvioResultado,
-  GiroSimHistoricoItem, GiroFiliaisResponse, GiroFilial,
+  GiroSimHistoricoItem,
 } from '@/types/giro';
 import { apiFetchClient } from '@/lib/apiFetchClient';
 import { qs } from '@/lib/utils';
@@ -38,14 +38,17 @@ export function parsePreco(texto: string): number | null {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
 }
 
-export function AjusteStatus({ item, rascunho, onHistorico, onRegravar }: {
+export function AjusteStatus({ item, rascunho, filialAtual, onHistorico, onRegravar }: {
   item: GiroSimuladorCBSItem;
   rascunho: GiroSimAjuste | null;
+  filialAtual?: number;
   onHistorico: () => void;
   onRegravar?: () => void;
 }) {
   const envio = item.envio ?? null;
   const alterado = !!item.alterado_retaguarda && !!rascunho && rascunho.id === item.rascunho?.id;
+  // marcado em outra loja com a tag "preço igual em todas as lojas"
+  const deOutraLoja = !!rascunho && !!filialAtual && rascunho.filial_origem > 0 && rascunho.filial_origem !== filialAtual;
   return (
     <div className="flex items-center gap-1 whitespace-nowrap">
       {alterado ? (
@@ -54,9 +57,9 @@ export function AjusteStatus({ item, rascunho, onHistorico, onRegravar }: {
           <AlertTriangle className="h-3 w-3" /> Recalcular
         </span>
       ) : rascunho ? (
-        <span className="rounded border border-indigo-300 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700"
-          title={`Marcado em ${fmtData(rascunho.data_hora)} · ainda não enviado`}>
-          Marcado
+        <span className="rounded border border-indigo-300 bg-indigo-50 px-1 py-0.5 text-[10px] font-semibold text-indigo-700"
+          title={`Marcado em ${fmtData(rascunho.data_hora)}${deOutraLoja ? ` na loja ${rascunho.filial_origem} (preço igual em todas as lojas)` : ''} · ainda não enviado`}>
+          Marcado{deOutraLoja ? ` L${rascunho.filial_origem}` : ''}
         </span>
       ) : null}
       {alterado && onRegravar && (
@@ -68,7 +71,7 @@ export function AjusteStatus({ item, rascunho, onHistorico, onRegravar }: {
       {envio && (
         <span className={`rounded border px-1.5 py-0.5 text-[10px] ${envio.aplicado ? 'border-green-300 bg-green-50 text-green-700' : 'border-gray-200 text-muted-foreground'}`}
           title={`${envio.situacao === 'F' ? `Enviado para a lista de atualização (dígito ${envio.circular_digito})` : 'Trocado direto no cadastro'} em ${fmtData(envio.data_envio)} · R$ ${fmt2(envio.preco_novo)}${envio.aplicado ? ' · preço já aplicado' : ' · aguardando aplicar no Retaguarda'}`}>
-          {envio.situacao === 'F' ? 'Fila' : 'Trocado'} {fmtData(envio.data_envio).slice(0, 8)}{envio.aplicado ? ' ✓' : ''}
+          {envio.situacao === 'F' ? 'Fila' : 'Troc.'} {fmtData(envio.data_envio).slice(0, 5)}{envio.aplicado ? ' ✓' : ''}
         </span>
       )}
       {(rascunho || envio) && (
@@ -90,29 +93,18 @@ const STATUS_LABEL: Record<GiroSimEnvioResultado['status'], [string, string]> = 
   erro:           ['Erro', 'text-red-700'],
 };
 
-export function EnviarPrecosModal({ filial, marcados, alterados, destino, precosFiliais, nomeProduto, onClose }: {
+export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasLojas, nomeProduto, onClose }: {
   filial: string;
   marcados: number;
   alterados: number;
   destino: 'fila' | 'direto';
-  precosFiliais: number;      // CONFIG.PRECOS_FILIAIS: 0 = mesmo preço em todas (troca sempre todas)
+  todasLojas: boolean;        // tag "preço igual em todas as lojas" (ou CONFIG.PRECOS_FILIAIS = 0)
   nomeProduto: (idDadospro: number) => string | undefined;
   onClose: (enviou: boolean) => void;
 }) {
-  const porFilial = precosFiliais > 0;
-  const [modo, setModo] = useState<'todas' | 'marcadas'>('todas');
-  const [filiais, setFiliais] = useState<GiroFilial[]>([]);
-  const [marcadas, setMarcadas] = useState<number[]>([Number(filial)]);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [resultado, setResultado] = useState<GiroSimEnvioResponse | null>(null);
-
-  useEffect(() => {
-    if (!porFilial) return;
-    apiFetchClient<GiroFiliaisResponse>('/api/giro/filiais')
-      .then(r => setFiliais((r.filiais ?? []).filter(f => f.codigo > 0)))
-      .catch(() => setFiliais([]));
-  }, [porFilial]);
 
   const enviar = async () => {
     setEnviando(true); setErro(null);
@@ -122,7 +114,7 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, precos
         body: JSON.stringify({
           filial: Number(filial),
           todos: true,
-          filiais: porFilial && modo === 'marcadas' ? marcadas : 'todas',
+          filiais: todasLojas ? 'todas' : [Number(filial)],
         }),
       });
       if (!resp.ok) throw new Error(resp.erro || 'Falha no envio');
@@ -163,33 +155,11 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, precos
                 Produto que já tem preço pendente na lista de atualização (de outra origem, ex.: entrada de nota) não é enviado.
               </p>
 
-              {!porFilial ? (
-                <p className="rounded border bg-muted/40 px-2 py-1.5 text-xs">
-                  O Retaguarda trabalha com o <b>mesmo preço em todas as filiais</b>: a troca vale para todas.
-                </p>
-              ) : (
-                <div className="rounded border p-2 space-y-2">
-                  <p className="text-xs font-semibold">Trocar preço em</p>
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" checked={modo === 'todas'} onChange={() => setModo('todas')} /> Todas as filiais
-                  </label>
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" checked={modo === 'marcadas'} onChange={() => setModo('marcadas')} /> Só as filiais marcadas
-                  </label>
-                  {modo === 'marcadas' && (
-                    <div className="grid grid-cols-2 gap-1 pl-5">
-                      {filiais.length === 0 && <span className="text-xs text-muted-foreground">Carregando filiais...</span>}
-                      {filiais.map(f => (
-                        <label key={f.codigo} className="flex items-center gap-2 text-xs">
-                          <input type="checkbox" checked={marcadas.includes(f.codigo)}
-                            onChange={e => setMarcadas(m => e.target.checked ? [...m, f.codigo] : m.filter(x => x !== f.codigo))} />
-                          {f.codigo} — {(f.fantasia || f.empresa || '').trim()}
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+              <p className="rounded border bg-muted/40 px-2 py-1.5 text-xs">
+                {todasLojas
+                  ? <><b>Preço igual em todas as lojas</b>: a troca vale para todas as lojas que têm o produto.</>
+                  : <>Preço só da <b>loja {filial}</b>: as outras lojas não são alteradas.</>}
+              </p>
               {erro && <p className="text-xs text-red-700">{erro}</p>}
             </>
           ) : (
@@ -219,7 +189,7 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, precos
           {!resultado ? (
             <>
               <button onClick={() => onClose(false)} disabled={enviando} className="h-9 px-3 text-sm text-muted-foreground">Cancelar</button>
-              <button onClick={enviar} disabled={enviando || marcados === 0 || (porFilial && modo === 'marcadas' && marcadas.length === 0)}
+              <button onClick={enviar} disabled={enviando || marcados === 0}
                 className="inline-flex items-center gap-2 h-9 px-4 text-sm rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
                 {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 {destino === 'fila' ? 'Enviar para a lista de preço' : 'Trocar preços'}

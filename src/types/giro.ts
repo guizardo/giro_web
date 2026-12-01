@@ -278,6 +278,8 @@ export interface GiroSimPrecosResponse {
   erro?:      string;
   gravados?:  number;
   removidos?: number;
+  todas_filiais?: boolean;   // MVC marcou/desmarcou também nas outras lojas
+  replicados?:   number;    // rascunhos gravados/removidos nas outras lojas
   itens?:     { id_dadospro: number; cod_filial: number; id: number }[];
   erros?:     { id_dadospro: number; erro: string }[];
 }

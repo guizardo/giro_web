@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { GiroProdutoCLD, GiroProdutoCLDResponse, GiroSimuladorCBSItem } from '@/types/giro';
 import { qs } from '@/lib/utils';
 import { useGiroFetch } from '@/hooks/useGiroFetch';
@@ -115,6 +115,158 @@ function Bloco({ titulo, linhas }: { titulo: string; linhas: [string, string][] 
   );
 }
 
+// Conteúdo do CLD (resumo, comparativo 2027, CSTs e blocos de impostos). Usado no
+// modal e, no Simulador CBS/IBS, na linha de detalhe aberta embaixo do produto
+// (layout "linha": tudo lado a lado para caber na largura da tabela).
+export function CLDDetalhe({ idDadospro, codFilial, simulacao, layout = 'modal', onCarregado }: {
+  idDadospro:   number;
+  codFilial:    number;
+  simulacao?:   GiroSimuladorCBSItem;
+  layout?:      'modal' | 'linha';
+  onCarregado?: (cld: GiroProdutoCLD) => void;
+}) {
+  const path = `/api/giro/produto-cld${qs({ id_dadospro: String(idDadospro), cod_filial: String(codFilial) })}`;
+  const { data, loading, error } = useGiroFetch<GiroProdutoCLDResponse>(path);
+  const cld = data?.cld;
+  const linha = layout === 'linha';
+
+  useEffect(() => { if (cld && onCarregado) onCarregado(cld); }, [cld, onCarregado]);
+
+  if (loading) {
+    return (
+      <div className={`flex items-center justify-center gap-2 text-sm text-muted-foreground ${linha ? 'py-4' : 'py-12'}`}>
+        <Loader2 className="h-4 w-4 animate-spin" /> Calculando...
+      </div>
+    );
+  }
+  if (error) return <p className={`text-sm text-destructive text-center ${linha ? 'py-3' : 'py-8'}`}>{error}</p>;
+  if (!cld) return null;
+
+  const resumo = (
+    <div className={`grid ${linha ? 'gap-2 grid-cols-3 xl:grid-cols-6' : 'gap-3 grid-cols-2 lg:grid-cols-5'}`}>
+      {linha && (
+        <div className="rounded-lg border bg-muted/30 px-2 py-1.5">
+          <p className="text-[10px] text-muted-foreground">Preço / Custo</p>
+          <p className="text-sm font-bold font-mono">{fmt2(cld.preco)} <span className="font-normal text-muted-foreground">/ {fmt2(cld.custo)}</span></p>
+        </div>
+      )}
+      {([
+        ['Imposto', fmt2(cld.imposto), ''],
+        ['Custo CLD', fmt2(cld.custo_liquido.custo), ''],
+        ['Lucro CLD', fmt2(cld.lucro_liquido), cld.lucro_liquido < 0 ? 'text-red-600' : 'text-green-700'],
+        ['Margem CLD', `${fmt2(cld.margem_cld)}%`, ''],
+        ['Markup CLD', `${fmt2(cld.markup_cld)}%`, ''],
+      ] as [string, string, string][]).map(([label, valor, cor]) => (
+        <div key={label} className={`rounded-lg border bg-muted/30 ${linha ? 'px-2 py-1.5' : 'p-3'}`}>
+          <p className="text-[10px] text-muted-foreground">{label}</p>
+          <p className={`text-sm font-bold ${cor}`}>{valor}</p>
+        </div>
+      ))}
+    </div>
+  );
+
+  const comparativo = simulacao && (
+    <>
+      <Comparativo2027 s={simulacao} cld={cld} />
+      {simulacao.aliq_das_hoje == null && Math.abs(simulacao.margem_hoje - cld.margem_cld) > 0.01 && (
+        <p className="text-[11px] text-amber-700">
+          Margem de hoje no simulador ({fmt2(simulacao.margem_hoje)}%) difere do CLD ({fmt2(cld.margem_cld)}%):
+          os dados do produto mudaram desde o cálculo da lista.
+        </p>
+      )}
+    </>
+  );
+
+  const csts = (
+    <div className={`grid gap-3 ${linha ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'}`}>
+      <div className={`rounded-lg border ${linha ? 'p-2' : 'p-3'}`}>
+        <p className="text-xs font-semibold text-muted-foreground mb-2">CST ICMS</p>
+        <div className="space-y-1 text-xs">
+          <div className="flex justify-between gap-2"><span className="text-muted-foreground">XML (entrada)</span><span className="font-medium text-right">{cld.cst_desc_entrada || '—'}</span></div>
+          <div className="flex justify-between gap-2"><span className="text-muted-foreground">Saída</span><span className="font-medium text-right">{cld.cst_desc_saida || '—'}</span></div>
+        </div>
+      </div>
+      <div className={`rounded-lg border ${linha ? 'p-2' : 'p-3'}`}>
+        <p className="text-xs font-semibold text-muted-foreground mb-2">CST PIS / COFINS (saída)</p>
+        <div className="space-y-1 text-xs">
+          <div className="flex justify-between gap-2"><span className="text-muted-foreground">PIS</span><span className="font-medium font-mono">{cld.aliquotas_custos.cst_pis || '—'} · {fmt2(cld.aliquotas_custos.pis)}%</span></div>
+          <div className="flex justify-between gap-2"><span className="text-muted-foreground">COFINS</span><span className="font-medium font-mono">{cld.aliquotas_custos.cst_cofins || '—'} · {fmt2(cld.aliquotas_custos.cofins)}%</span></div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const blocos = (
+    <div className={`grid gap-3 ${linha ? 'grid-cols-3' : 'grid-cols-2 lg:grid-cols-3'}`}>
+      <Bloco titulo="Alíquotas e Custos" linhas={[
+        ['ICMS',       fmt2(cld.aliquotas_custos.icms)],
+        ['PIS',        fmt2(cld.aliquotas_custos.pis)],
+        ['COFINS',     fmt2(cld.aliquotas_custos.cofins)],
+        ['FCP',        fmt2(cld.aliquotas_custos.fcp)],
+        ['Custo Fixo', fmt2(cld.aliquotas_custos.custo_fixo)],
+        ['Comissão',   fmt2(cld.aliquotas_custos.comissao)],
+      ]} />
+      <Bloco titulo="Impostos Créditos" linhas={[
+        ['ICMS',   fmt2(cld.impostos_creditos.icms)],
+        ['PIS',    fmt2(cld.impostos_creditos.pis)],
+        ['COFINS', fmt2(cld.impostos_creditos.cofins)],
+      ]} />
+      <Bloco titulo="Impostos Débitos" linhas={[
+        ['ICMS',   fmt2(cld.impostos_debitos.icms)],
+        ['PIS',    fmt2(cld.impostos_debitos.pis)],
+        ['COFINS', fmt2(cld.impostos_debitos.cofins)],
+        ['FCP',    fmt2(cld.impostos_debitos.fcp ?? 0)],
+      ]} />
+      <Bloco titulo="Impostos a Pagar" linhas={[
+        ['ICMS',   fmt2(cld.impostos_a_pagar.icms)],
+        ['PIS',    fmt2(cld.impostos_a_pagar.pis)],
+        ['COFINS', fmt2(cld.impostos_a_pagar.cofins)],
+        ['FCP',    fmt2(cld.impostos_a_pagar.fcp ?? 0)],
+      ]} />
+      <Bloco titulo="Custo Líquido" linhas={[
+        ['Custo', fmt2(cld.custo_liquido.custo)],
+      ]} />
+      <Bloco titulo="NF de referência" linhas={[
+        ['Nº',   cld.nf.numero ? String(cld.nf.numero) : '—'],
+        ['Data', cld.nf.data || '—'],
+        ['CFOP', cld.nf.cfop || '—'],
+      ]} />
+    </div>
+  );
+
+  if (linha) {
+    return (
+      <div className="space-y-2">
+        {resumo}
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+          <div className="space-y-2">{comparativo}</div>
+          <div className="space-y-2">{csts}{blocos}</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {resumo}
+      {comparativo}
+      {/* Preço / Custo */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-lg border p-3">
+          <p className="text-[10px] text-muted-foreground">Preço atual</p>
+          <p className="text-sm font-mono font-medium">{fmt2(cld.preco)}</p>
+        </div>
+        <div className="rounded-lg border p-3">
+          <p className="text-[10px] text-muted-foreground">Custo atual</p>
+          <p className="text-sm font-mono font-medium">{fmt2(cld.custo)}</p>
+        </div>
+      </div>
+      {csts}
+      {blocos}
+    </>
+  );
+}
+
 export default function GiroProdutoCLDModal({ idDadospro, codFilial, onClose, simulacao }: Props) {
   useEffect(() => {
     const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -122,9 +274,7 @@ export default function GiroProdutoCLDModal({ idDadospro, codFilial, onClose, si
     return () => document.removeEventListener('keydown', onEsc);
   }, [onClose]);
 
-  const path = `/api/giro/produto-cld${qs({ id_dadospro: String(idDadospro), cod_filial: String(codFilial) })}`;
-  const { data, loading, error } = useGiroFetch<GiroProdutoCLDResponse>(path);
-  const cld = data?.cld;
+  const [cld, setCld] = useState<GiroProdutoCLD | null>(null);
 
   return (
     <div
@@ -146,124 +296,7 @@ export default function GiroProdutoCLDModal({ idDadospro, codFilial, onClose, si
         </div>
 
         <div className="p-4 space-y-4">
-          {loading && (
-            <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" /> Calculando...
-            </div>
-          )}
-
-          {error && (
-            <p className="text-sm text-destructive py-8 text-center">{error}</p>
-          )}
-
-          {cld && (
-            <>
-              {/* Resumo */}
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                <div className="rounded-lg border bg-muted/30 p-3">
-                  <p className="text-[10px] text-muted-foreground">Imposto</p>
-                  <p className="text-sm font-bold">{fmt2(cld.imposto)}</p>
-                </div>
-                <div className="rounded-lg border bg-muted/30 p-3">
-                  <p className="text-[10px] text-muted-foreground">Custo CLD</p>
-                  <p className="text-sm font-bold">{fmt2(cld.custo_liquido.custo)}</p>
-                </div>
-                <div className="rounded-lg border bg-muted/30 p-3">
-                  <p className="text-[10px] text-muted-foreground">Lucro CLD</p>
-                  <p className={`text-sm font-bold ${cld.lucro_liquido < 0 ? 'text-red-600' : 'text-green-700'}`}>
-                    {fmt2(cld.lucro_liquido)}
-                  </p>
-                </div>
-                <div className="rounded-lg border bg-muted/30 p-3">
-                  <p className="text-[10px] text-muted-foreground">Margem CLD</p>
-                  <p className="text-sm font-bold">{fmt2(cld.margem_cld)}%</p>
-                </div>
-                <div className="rounded-lg border bg-muted/30 p-3">
-                  <p className="text-[10px] text-muted-foreground">Markup CLD</p>
-                  <p className="text-sm font-bold">{fmt2(cld.markup_cld)}%</p>
-                </div>
-              </div>
-
-              {simulacao && (
-                <>
-                  <Comparativo2027 s={simulacao} cld={cld} />
-                  {simulacao.aliq_das_hoje == null && Math.abs(simulacao.margem_hoje - cld.margem_cld) > 0.01 && (
-                    <p className="text-[11px] text-amber-700">
-                      Margem de hoje no simulador ({fmt2(simulacao.margem_hoje)}%) difere do CLD ({fmt2(cld.margem_cld)}%):
-                      os dados do produto mudaram desde o cálculo da lista.
-                    </p>
-                  )}
-                </>
-              )}
-
-              {/* Preço / Custo */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-lg border p-3">
-                  <p className="text-[10px] text-muted-foreground">Preço atual</p>
-                  <p className="text-sm font-mono font-medium">{fmt2(cld.preco)}</p>
-                </div>
-                <div className="rounded-lg border p-3">
-                  <p className="text-[10px] text-muted-foreground">Custo atual</p>
-                  <p className="text-sm font-mono font-medium">{fmt2(cld.custo)}</p>
-                </div>
-              </div>
-
-              {/* CST ICMS e PIS/COFINS (situação atual) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded-lg border p-3">
-                  <p className="text-xs font-semibold text-muted-foreground mb-2">CST ICMS</p>
-                  <div className="space-y-1 text-xs">
-                    <div className="flex justify-between gap-2"><span className="text-muted-foreground">XML (entrada)</span><span className="font-medium text-right">{cld.cst_desc_entrada || '—'}</span></div>
-                    <div className="flex justify-between gap-2"><span className="text-muted-foreground">Saída</span><span className="font-medium text-right">{cld.cst_desc_saida || '—'}</span></div>
-                  </div>
-                </div>
-                <div className="rounded-lg border p-3">
-                  <p className="text-xs font-semibold text-muted-foreground mb-2">CST PIS / COFINS (saída)</p>
-                  <div className="space-y-1 text-xs">
-                    <div className="flex justify-between gap-2"><span className="text-muted-foreground">PIS</span><span className="font-medium font-mono">{cld.aliquotas_custos.cst_pis || '—'} · {fmt2(cld.aliquotas_custos.pis)}%</span></div>
-                    <div className="flex justify-between gap-2"><span className="text-muted-foreground">COFINS</span><span className="font-medium font-mono">{cld.aliquotas_custos.cst_cofins || '—'} · {fmt2(cld.aliquotas_custos.cofins)}%</span></div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Detalhes */}
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-                <Bloco titulo="Alíquotas e Custos" linhas={[
-                  ['ICMS',       fmt2(cld.aliquotas_custos.icms)],
-                  ['PIS',        fmt2(cld.aliquotas_custos.pis)],
-                  ['COFINS',     fmt2(cld.aliquotas_custos.cofins)],
-                  ['FCP',        fmt2(cld.aliquotas_custos.fcp)],
-                  ['Custo Fixo', fmt2(cld.aliquotas_custos.custo_fixo)],
-                  ['Comissão',   fmt2(cld.aliquotas_custos.comissao)],
-                ]} />
-                <Bloco titulo="Impostos Créditos" linhas={[
-                  ['ICMS',   fmt2(cld.impostos_creditos.icms)],
-                  ['PIS',    fmt2(cld.impostos_creditos.pis)],
-                  ['COFINS', fmt2(cld.impostos_creditos.cofins)],
-                ]} />
-                <Bloco titulo="Impostos Débitos" linhas={[
-                  ['ICMS',   fmt2(cld.impostos_debitos.icms)],
-                  ['PIS',    fmt2(cld.impostos_debitos.pis)],
-                  ['COFINS', fmt2(cld.impostos_debitos.cofins)],
-                  ['FCP',    fmt2(cld.impostos_debitos.fcp ?? 0)],
-                ]} />
-                <Bloco titulo="Impostos a Pagar" linhas={[
-                  ['ICMS',   fmt2(cld.impostos_a_pagar.icms)],
-                  ['PIS',    fmt2(cld.impostos_a_pagar.pis)],
-                  ['COFINS', fmt2(cld.impostos_a_pagar.cofins)],
-                  ['FCP',    fmt2(cld.impostos_a_pagar.fcp ?? 0)],
-                ]} />
-                <Bloco titulo="Custo Líquido" linhas={[
-                  ['Custo', fmt2(cld.custo_liquido.custo)],
-                ]} />
-                <Bloco titulo="NF de referência" linhas={[
-                  ['Nº',   cld.nf.numero ? String(cld.nf.numero) : '—'],
-                  ['Data', cld.nf.data || '—'],
-                  ['CFOP', cld.nf.cfop || '—'],
-                ]} />
-              </div>
-            </>
-          )}
+          <CLDDetalhe idDadospro={idDadospro} codFilial={codFilial} simulacao={simulacao} onCarregado={setCld} />
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GiroSimuladorCBSItem, GiroSimuladorCBSTotais, GiroBeneficioCBS, CURVA_GIRO, GiroCenarioICMS,
   GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos,
@@ -15,13 +15,13 @@ import { apiFetchClient } from '@/lib/apiFetchClient';
 import { useGiroInfiniteList } from '@/hooks/useGiroInfiniteList';
 import { downloadXlsx } from '@/lib/exportXlsx';
 import {
-  ChevronUp, ChevronDown, ChevronsUpDown, SlidersHorizontal, X, Search,
-  Calculator, Loader2, Download, AlertTriangle, Play, CornerDownLeft, Send, CheckCheck, Store,
+  ChevronUp, ChevronDown, ChevronsUpDown, ChevronRight, SlidersHorizontal, X, Search,
+  Loader2, Download, AlertTriangle, Play, CornerDownLeft, Send, CheckCheck, Store, Link2,
 } from 'lucide-react';
-import GiroProdutoCLDModal from './GiroProdutoCLDModal';
 import {
   AjusteStatus, EnviarPrecosModal, HistoricoAjusteModal, margemNoPreco, parsePreco,
 } from './SimuladorAjustador';
+import { SimuladorDetalheLinha } from './SimuladorDetalhe';
 
 // Chaves de ordenação aceitas pelo backend ('' = padrão: benefício alterado
 // primeiro, depois maior perda mensal).
@@ -46,8 +46,6 @@ interface Parametros {
 
 interface Props {
   filialAtual: string;
-  // Empresa com o "Ajustador de preço" liberado no portal: grava e envia preço
-  ajustadorLiberado?: boolean;
 }
 
 const PAGE_SIZE = 1000; // cada página recalcula a filial no backend: páginas grandes = menos recálculos
@@ -74,32 +72,34 @@ function CurvaBadge({ curva }: { curva: string }) {
   );
 }
 
+// Compacto: o texto completo fica no title
 function BeneficioBadge({ beneficio }: { beneficio: GiroBeneficioCBS }) {
-  const map: Record<GiroBeneficioCBS, [string, string]> = {
-    perdeu:      ['Perdeu benefício', 'bg-red-100 text-red-700 border-red-200'],
-    ganhou:      ['Ganhou benefício', 'bg-green-100 text-green-700 border-green-200'],
-    sem_mudanca: ['Sem mudança',      'bg-gray-50 text-gray-500 border-gray-200'],
+  const map: Record<GiroBeneficioCBS, [string, string, string]> = {
+    perdeu:      ['Perdeu', 'Perdeu benefício', 'bg-red-100 text-red-700 border-red-200'],
+    ganhou:      ['Ganhou', 'Ganhou benefício', 'bg-green-100 text-green-700 border-green-200'],
+    sem_mudanca: ['—',      'Sem mudança',      'border-transparent text-gray-400'],
   };
-  const [label, cls] = map[beneficio];
-  return <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${cls}`}>{label}</span>;
+  const [label, title, cls] = map[beneficio];
+  return <span title={title} className={`inline-flex items-center rounded border px-1 py-0.5 text-[10px] font-semibold whitespace-nowrap ${cls}`}>{label}</span>;
 }
 
 function ClassTribCell({ item }: { item: GiroSimuladorCBSItem }) {
   if (item.sem_cclasstrib) {
     return (
       <span
-        className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 whitespace-nowrap"
+        className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[10px] font-semibold text-amber-800 whitespace-nowrap"
         title="Produto e NCM sem cClassTrib cadastrado: calculado com alíquota cheia (000001)"
       >
-        <AlertTriangle className="h-3 w-3" /> sem cClassTrib · alíq. cheia
+        <AlertTriangle className="h-3 w-3" /> s/ class
       </span>
     );
   }
   return (
-    <span className="font-mono text-[11px]" title={`${item.tratamento_cbs}${item.cclasstrib_do_ncm ? ' · cClassTrib do NCM' : ''}`}>
-      {item.cclasstrib.slice(0, 3)}.{item.cclasstrib.slice(3)}
-      {item.reducao_cbs > 0 && <span className="text-muted-foreground"> −{item.reducao_cbs}%</span>}
-      {item.cclasstrib_do_ncm && <span className="text-muted-foreground"> (NCM)</span>}
+    <span className="font-mono text-[11px] whitespace-nowrap"
+      title={`${item.tratamento_cbs}${item.reducao_cbs > 0 ? ` · redução ${item.reducao_cbs}%` : ''}${item.cclasstrib_do_ncm ? ' · cClassTrib do NCM' : ''}`}>
+      {item.cclasstrib}
+      {item.reducao_cbs > 0 && <sup className="ml-0.5 text-[9px] text-green-700">−{item.reducao_cbs}%</sup>}
+      {item.cclasstrib_do_ncm && <sup className="ml-0.5 text-[9px] text-muted-foreground">N</sup>}
     </span>
   );
 }
@@ -120,11 +120,11 @@ function Th({ children, col, sortKey, sortDir, onSort, className = '', title }: 
   children: React.ReactNode; col?: SortKey; sortKey: SortKey; sortDir: SortDir;
   onSort: (k: SortKey) => void; className?: string; title?: string;
 }) {
-  if (!col) return <th title={title} className={`whitespace-nowrap font-medium py-1.5 px-2 border-b bg-white ${className}`}>{children}</th>;
+  if (!col) return <th title={title} className={`whitespace-nowrap font-medium py-1.5 px-1.5 border-b bg-white ${className}`}>{children}</th>;
   return (
     <th
       title={title}
-      className={`cursor-pointer select-none hover:bg-muted/60 whitespace-nowrap font-medium py-1.5 px-2 border-b bg-white ${className}`}
+      className={`cursor-pointer select-none hover:bg-muted/60 whitespace-nowrap font-medium py-1.5 px-1.5 border-b bg-white ${className}`}
       onClick={() => onSort(col)}
     >
       {children}<SortIcon col={col} sortKey={sortKey} sortDir={sortDir} />
@@ -145,7 +145,7 @@ function tituloIva(item: GiroSimuladorCBSItem): string {
   ].join('\n');
 }
 
-export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = false }: Props) {
+export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   // Parâmetros: edição local, só valem ao clicar em "Recalcular"
   const [paramEdit, setParamEdit] = useState<Parametros>(PARAM_PADRAO);
   const [param, setParam]         = useState<Parametros>(PARAM_PADRAO);
@@ -163,7 +163,8 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
   const [showFilters, setShowFilters]   = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [cldSelecionado, setCldSelecionado] = useState<GiroSimuladorCBSItem | null>(null);
+  // Linha de detalhe aberta embaixo do produto: loja escolhida (clique no preço)
+  const [expandido, setExpandido] = useState<{ id: number; filial: number } | null>(null);
   const [exportando, setExportando] = useState(false);
   const [secoes, setSecoes] = useState<GiroSecaoGrupos[] | null>(null);
 
@@ -176,6 +177,8 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
   const [enviarAberto, setEnviarAberto] = useState(false);
   const [historico, setHistorico] = useState<GiroSimuladorCBSItem | null>(null);
   const [refresh, setRefresh]     = useState(0);
+  // Tag "preço igual em todas as lojas": marcar/desmarcar numa loja marca todas
+  const [precoIgual, setPrecoIgual] = useState(true);
 
   const consolidado = filialAtual === '0';
   const hasFilters = !!curva;
@@ -212,6 +215,22 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
     order_dir:        sortKey ? sortDir : undefined,
   })}`, [filialAtual, param, secao, grupoId, curva, busca, beneficio, filtroAjuste, outrasLojas, soSemClass, soPerdeMargem, sortKey, sortDir]);
 
+  // Mesmo produto em outra loja (linha de detalhe): mesmos parâmetros, filtrado pela busca
+  const simPathFilial = useCallback((filial: number, buscaProduto: string) => `/api/giro/simulador-cbs${qs({
+    filial,
+    limit:            200,
+    offset:           0,
+    aliquota_cbs:     toNum(param.aliquota) || undefined,
+    aliquota_ibs_uf:  toNum(param.ibsUf) || undefined,
+    aliquota_ibs_mun: toNum(param.ibsMun) || undefined,
+    cenario:          param.cenario,
+    credito_simples:  toNum(param.credSimples) || undefined,
+    margem_alvo:      toNum(param.margemAlvo) || undefined,
+    aliq_das:         toNum(param.aliqDas) || undefined,
+    partilha_cbs:     toNum(param.partilha) || undefined,
+    busca:            buscaProduto,
+  })}`, [param]);
+
   const resetKey = [filialAtual, JSON.stringify(param), secao, grupoId, curva, busca, beneficio, filtroAjuste,
     outrasLojas, soSemClass, soPerdeMargem, sortKey, sortDir, refresh].join('|');
 
@@ -221,12 +240,16 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
     });
 
   // Lista recarregada: o que estava gravado localmente já veio do banco
-  useEffect(() => { setRascLocal({}); setEdits({}); }, [resetKey]);
+  useEffect(() => { setRascLocal({}); setEdits({}); setExpandido(null); }, [resetKey]);
 
   const regimeSimples = !!totais?.regime_simples;
   const tabelaOk = !!totais?.ajustador_tabela_ok;
-  const ajustador = ajustadorLiberado && totais?.ajustador_tabela_ok !== undefined;
+  // Liberado junto com o simulador; só aparece com o MVC que tem o ajustador
+  const ajustador = totais?.ajustador_tabela_ok !== undefined;
   const podeEditar = ajustador && tabelaOk && !loading;
+  // CONFIG.PRECOS_FILIAIS = 0: o Retaguarda só trabalha com preço igual em todas
+  const precoUnicoConfig = (totais?.ajustador_precos_filiais ?? 0) === 0;
+  const todasLojas = precoUnicoConfig || precoIgual;
 
   const rascunhoDe = useCallback((it: GiroSimuladorCBSItem): GiroSimAjuste | null =>
     it.id_dadospro in rascLocal ? rascLocal[it.id_dadospro] : (it.rascunho ?? null), [rascLocal]);
@@ -269,6 +292,7 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
             aliquota_ibs_uf:  num(param.ibsUf, 0.05),
             aliquota_ibs_mun: num(param.ibsMun, 0.05),
             margem_alvo:      toNum(param.margemAlvo) ? num(param.margemAlvo, 0) : null,
+            todas_filiais:    todasLojas,   // marca (ou desmarca) o mesmo preço nas outras lojas
             itens: parte.map(({ item, preco }) => ({
               id_dadospro:    item.id_dadospro,
               cod_filial:     item.cod_filial,
@@ -305,6 +329,8 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
         });
         if (resp.erros?.length) {
           setMsgAjuste({ tipo: 'erro', texto: resp.erros.map(e => `${e.id_dadospro}: ${e.erro}`).join(' · ') });
+        } else if (todasLojas && resp.todas_filiais === undefined) {
+          setMsgAjuste({ tipo: 'erro', texto: 'O servidor da empresa ainda não marca o preço nas outras lojas (atualizar o MVC). A marcação ficou só nesta loja.' });
         }
       }
     } catch (e) {
@@ -312,7 +338,7 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
     } finally {
       setSalvando(s => { const n = { ...s }; for (const id of ids) delete n[id]; return n; });
     }
-  }, [filialAtual, param]);
+  }, [filialAtual, param, todasLojas]);
 
   const confirmarEdicao = (item: GiroSimuladorCBSItem) => {
     const texto = edits[item.id_dadospro];
@@ -416,7 +442,9 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
       value: t?.reajuste_medio_ponderado != null ? fmtPct(t.reajuste_medio_ponderado) : '—', color: 'text-foreground' },
   ];
 
-  const colSpan = 15 + (ajustador ? 3 : 0);
+  const colSpan = 13 + (ajustador ? 3 : 0);
+  const abrirDetalhe = (id: number, filial: number) =>
+    setExpandido(e => e && e.id === id && e.filial === filial ? null : { id, filial });
 
   return (
     <div className="h-full flex flex-col gap-3 p-4 overflow-hidden">
@@ -534,9 +562,21 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
                 {t?.ajustador_destino === 'direto'
                   ? 'Envio troca o preço direto no cadastro do produto'
                   : 'Envio coloca o preço na Lista de Atualização de Preço do Retaguarda'}
-                {' · '}
-                {(t?.ajustador_precos_filiais ?? 0) === 0 ? 'mesmo preço em todas as filiais' : 'preço por filial'}
               </span>
+              <button
+                onClick={() => !precoUnicoConfig && setPrecoIgual(v => !v)}
+                disabled={precoUnicoConfig}
+                title={precoUnicoConfig
+                  ? 'O Retaguarda está configurado com o mesmo preço em todas as filiais (CONFIG.PRECOS_FILIAIS = 0)'
+                  : todasLojas
+                  ? 'Ligado: o preço marcado (ou desmarcado) nesta loja vale para todas as lojas e o envio troca em todas. Clique para trabalhar só nesta loja.'
+                  : 'Desligado: a marcação e o envio valem só para esta loja. Clique para usar o mesmo preço em todas as lojas.'}
+                className={`inline-flex items-center gap-1 h-7 px-2 rounded-full border font-semibold ${todasLojas
+                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                  : 'border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-100'} ${precoUnicoConfig ? 'cursor-default' : ''}`}>
+                <Link2 className="h-3.5 w-3.5" />
+                {todasLojas ? 'Preço igual em todas as lojas' : `Preço só da loja ${filialAtual}`}
+              </button>
               <span className="inline-flex rounded-md border border-indigo-200 overflow-hidden bg-white">
                 {([['', 'Todos'], ['marcados', `Marcados (${marcados})`], ['enviados', `Enviados (${t?.ajuste_enviados ?? 0})`],
                    ['alterados', `Alterados no Retaguarda (${t?.ajuste_alterados ?? 0})`]] as [FiltroAjuste, string][]).map(([v, label]) => (
@@ -701,29 +741,27 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
           <table className="w-full text-xs border-separate border-spacing-0">
             <thead className="sticky top-0 z-10 bg-white">
               <tr>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left">Código</Th>
-                <Th col="produto" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left min-w-[180px]">Produto</Th>
-                <Th col="curva" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left">Curva</Th>
-                <Th col="aliquota_cbs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left">{regimeSimples ? 'CST PIS/COF' : 'cClassTrib'}</Th>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left">Benefício</Th>
-                <Th col="venda_30d" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right">Venda 30d</Th>
-                <Th col="preco" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right">Preço</Th>
-                <Th col="margem_hoje" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l">Margem hoje</Th>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right">{regimeSimples ? 'PIS/COF no DAS' : 'PIS+COFINS'}</Th>
+                <Th col="produto" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left min-w-[200px]">Produto</Th>
+                <Th col="curva" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left" title="Curva de giro">Cv</Th>
+                <Th col="aliquota_cbs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left">{regimeSimples ? 'CST' : 'cClass'}</Th>
+                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left" title="Benefício de CBS/IBS em 2027 comparado com o PIS/COFINS de hoje">Benef.</Th>
+                <Th col="venda_30d" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Venda dos últimos 30 dias">Vd 30d</Th>
+                <Th col="preco" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Preço da loja. Clique no preço para ver o cálculo completo embaixo do produto.">Preço</Th>
+                <Th col="margem_hoje" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Margem CLD hoje">Mg hoje</Th>
+                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title={regimeSimples ? 'PIS/COFINS no DAS' : 'PIS + COFINS a pagar'}>PIS/COF</Th>
                 <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l"
-                  title="Débito de CBS + IBS na venda menos o crédito da última compra">{regimeSimples ? 'CBS+IBS no DAS' : 'CBS+IBS a pagar'}</Th>
-                <Th col="margem_2027" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right">Margem 2027</Th>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Preço que mantém a margem (ou atinge a margem-alvo), arredondado para cima no centavo">Preço sugerido</Th>
-                <Th col="variacao_perc" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right">Var.</Th>
+                  title={regimeSimples ? 'CBS + IBS no DAS' : 'Débito de CBS + IBS na venda menos o crédito da última compra'}>CBS+IBS</Th>
+                <Th col="margem_2027" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Margem CLD 2027 no preço atual">Mg 2027</Th>
+                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Preço que mantém a margem (ou atinge a margem-alvo), arredondado para cima no centavo">Sugerido</Th>
+                <Th col="variacao_perc" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Variação do preço sugerido sobre o atual">Var.</Th>
                 {ajustador && (
                   <>
                     <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l bg-indigo-50/60" title="Preço que será enviado ao Retaguarda. Enter grava; vazio desmarca.">Preço novo</Th>
-                    <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right bg-indigo-50/60" title="Margem 2027 no preço novo">Margem nova</Th>
+                    <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right bg-indigo-50/60" title="Margem 2027 no preço novo">Mg nova</Th>
                     <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left bg-indigo-50/60">Ajuste</Th>
                   </>
                 )}
-                <Th col="impacto_mensal" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l">Impacto/mês</Th>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center">CLD</Th>
+                <Th col="impacto_mensal" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Impacto mensal no lucro (venda 30d × diferença de lucro)">Impacto</Th>
               </tr>
             </thead>
             <tbody>
@@ -734,58 +772,72 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
                 const texto = edits[item.id_dadospro];
                 const precoTela = texto !== undefined ? parsePreco(texto) : rasc?.preco_novo ?? null;
                 const margemNova = precoTela != null && precoTela > 0 ? margemNoPreco(item, precoTela) : null;
-                const outras = (item.precos_filiais ?? []).filter(f => String(f.filial) !== filialAtual);
+                const lojas = (item.precos_filiais ?? []).map(f => ({ filial: f.filial, preco: f.preco }));
+                const outras = lojas.filter(f => String(f.filial) !== filialAtual);
+                const aberto = expandido?.id === item.id_dadospro ? expandido : null;
+                const td = 'py-1 px-1.5 border-b';
                 return (
-                <tr key={item.id_dadospro} className={`hover:bg-muted/40 ${item.alterado_retaguarda ? 'bg-red-50/70' : item.beneficio === 'perdeu' ? 'bg-red-50/50' : item.beneficio === 'ganhou' ? 'bg-green-50/50' : ''}`}>
-                  <td className="py-1.5 px-2 border-b font-mono text-muted-foreground">{item.cod_pro || '—'}</td>
-                  <td className="py-1.5 px-2 border-b font-medium max-w-[240px]" title={`${item.produto} · ${item.secao} · ${item.grupo}`}>
+                <Fragment key={item.id_dadospro}>
+                <tr className={`hover:bg-muted/40 ${aberto ? 'bg-indigo-50/60' : item.alterado_retaguarda ? 'bg-red-50/70' : item.beneficio === 'perdeu' ? 'bg-red-50/50' : item.beneficio === 'ganhou' ? 'bg-green-50/50' : ''}`}>
+                  <td className={`${td} font-medium max-w-[280px]`} title={`${item.cod_pro ? item.cod_pro + ' · ' : ''}${item.produto} · ${item.secao} · ${item.grupo}`}>
                     <div className="truncate">
+                      {item.cod_pro && <span className="mr-1 font-mono font-normal text-[10px] text-muted-foreground">{item.cod_pro}</span>}
                       {item.produto}
                       {item.fornecedor_simples && (
-                        <span className="ml-1 rounded bg-indigo-50 border border-indigo-200 px-1 text-[9px] font-semibold text-indigo-700" title="Última compra de fornecedor do Simples: crédito de CBS/IBS reduzido">SIMPLES</span>
+                        <span className="ml-1 rounded bg-indigo-50 border border-indigo-200 px-1 text-[9px] font-semibold text-indigo-700" title="Última compra de fornecedor do Simples: crédito de CBS/IBS reduzido">SN</span>
                       )}
                     </div>
                     {outrasLojas && outras.length > 0 && (
                       <div className="mt-0.5 flex flex-wrap gap-1 font-normal">
                         {outras.map(f => {
                           const diferente = Math.abs(f.preco - item.preco) >= 0.005;
+                          const sel = aberto?.filial === f.filial;
                           return (
-                            <span key={f.filial} title={`Filial ${f.filial}: preço ${fmt2(f.preco)} · custo ${fmt2(f.custo)}`}
-                              className={`rounded border px-1 font-mono text-[10px] ${diferente ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-gray-200 text-muted-foreground'}`}>
+                            <button key={f.filial} onClick={() => abrirDetalhe(item.id_dadospro, f.filial)}
+                              title={`Loja ${f.filial}: preço ${fmt2(f.preco)} · clique para ver o cálculo desta loja`}
+                              className={`rounded border px-1 font-mono text-[10px] ${sel ? 'border-indigo-600 bg-indigo-600 text-white'
+                                : diferente ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-gray-200 text-muted-foreground hover:bg-muted'}`}>
                               L{f.filial} {fmt2(f.preco)}
-                            </span>
+                            </button>
                           );
                         })}
                       </div>
                     )}
                   </td>
-                  <td className="py-1.5 px-2 border-b"><CurvaBadge curva={item.curva} /></td>
-                  <td className="py-1.5 px-2 border-b">
+                  <td className={td}><CurvaBadge curva={item.curva} /></td>
+                  <td className={td}>
                     {regimeSimples ? (
-                      <span className="font-mono text-[11px]" title={`DAS hoje ${fmtPct(item.aliq_das_hoje ?? 0)} → 2027 ${fmtPct(item.aliq_das_2027 ?? 0)}${item.simples_icms_st ? ' · ICMS-ST' : ''}`}>
+                      <span className="font-mono text-[11px] whitespace-nowrap" title={`DAS hoje ${fmtPct(item.aliq_das_hoje ?? 0)} → 2027 ${fmtPct(item.aliq_das_2027 ?? 0)}${item.simples_icms_st ? ' · ICMS-ST' : ''}${item.simples_monofasico ? ' · monofásico' : ''}`}>
                         {item.cst_pis || '—'}
-                        {item.simples_monofasico && <span className="ml-1 rounded bg-red-50 border border-red-200 px-1 text-[9px] font-semibold text-red-700">MONOFÁSICO</span>}
+                        {item.simples_monofasico && <span className="ml-1 rounded bg-red-50 border border-red-200 px-0.5 text-[9px] font-semibold text-red-700">MONO</span>}
                         {item.simples_icms_st && <span className="ml-1 text-muted-foreground">ST</span>}
                       </span>
                     ) : <ClassTribCell item={item} />}
                   </td>
-                  <td className="py-1.5 px-2 border-b"><BeneficioBadge beneficio={item.beneficio} /></td>
-                  <td className="py-1.5 px-2 border-b text-right font-mono">{fmt2(item.venda_30d)}</td>
-                  <td className="py-1.5 px-2 border-b text-right font-mono">{fmt2(item.preco)}</td>
-                  <td className="py-1.5 px-2 border-b text-right border-l"><MargemCell value={item.margem_hoje} /></td>
-                  <td className="py-1.5 px-2 border-b text-right font-mono text-muted-foreground">{fmt2(item.pis_cofins_pagar)}</td>
-                  <td className="py-1.5 px-2 border-b text-right font-mono border-l whitespace-pre-line" title={tituloIva(item)}>
+                  <td className={td}><BeneficioBadge beneficio={item.beneficio} /></td>
+                  <td className={`${td} text-right font-mono`}>{fmt2(item.venda_30d)}</td>
+                  <td className={`${td} text-right`}>
+                    <button onClick={() => abrirDetalhe(item.id_dadospro, Number(filialAtual))}
+                      title="Ver o cálculo completo embaixo do produto"
+                      className={`inline-flex items-center gap-0.5 rounded px-1 font-mono hover:bg-indigo-100 hover:text-indigo-900 ${aberto?.filial === Number(filialAtual) ? 'bg-indigo-600 text-white hover:bg-indigo-700 hover:text-white' : 'text-indigo-900 underline decoration-dotted underline-offset-2'}`}>
+                      <ChevronRight className={`h-3 w-3 transition-transform ${aberto ? 'rotate-90' : ''}`} />
+                      {fmt2(item.preco)}
+                    </button>
+                  </td>
+                  <td className={`${td} text-right border-l`}><MargemCell value={item.margem_hoje} /></td>
+                  <td className={`${td} text-right font-mono text-muted-foreground`}>{fmt2(item.pis_cofins_pagar)}</td>
+                  <td className={`${td} text-right font-mono border-l whitespace-pre-line`} title={tituloIva(item)}>
                     {fmt2(item.cbs_pagar)}
                   </td>
-                  <td className="py-1.5 px-2 border-b text-right"><MargemCell value={item.margem_2027} base={item.margem_hoje} /></td>
-                  <td className="py-1.5 px-2 border-b text-right font-mono font-semibold border-l">{item.preco_sugerido != null ? fmt2(item.preco_sugerido) : '—'}</td>
-                  <td className={`py-1.5 px-2 border-b text-right font-mono ${(item.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (item.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
+                  <td className={`${td} text-right`}><MargemCell value={item.margem_2027} base={item.margem_hoje} /></td>
+                  <td className={`${td} text-right font-mono font-semibold border-l`}>{item.preco_sugerido != null ? fmt2(item.preco_sugerido) : '—'}</td>
+                  <td className={`${td} text-right font-mono ${(item.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (item.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
                     {item.variacao_perc != null ? `${item.variacao_perc > 0 ? '+' : ''}${fmtPct(item.variacao_perc)}` : '—'}
                   </td>
                   {ajustador && (
                     <>
-                      <td className="py-1 px-2 border-b border-l bg-indigo-50/30">
-                        <div className="flex items-center justify-end gap-1">
+                      <td className="py-0.5 px-1.5 border-b border-l bg-indigo-50/30">
+                        <div className="flex items-center justify-end gap-0.5">
                           <input
                             value={texto ?? (rasc ? fmt2(rasc.preco_novo) : '')}
                             placeholder={item.preco_sugerido != null ? fmt2(item.preco_sugerido) : ''}
@@ -796,51 +848,60 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
                               if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                               if (e.key === 'Escape') setEdits(ed => { const n = { ...ed }; delete n[item.id_dadospro]; return n; });
                             }}
-                            className={`w-20 h-7 rounded border px-1.5 text-right font-mono text-xs bg-white outline-none focus:border-indigo-500 disabled:opacity-60 ${rasc ? 'border-indigo-400 font-semibold' : 'border-input'}`}
+                            className={`w-[4.5rem] h-6 rounded border px-1 text-right font-mono text-xs bg-white outline-none focus:border-indigo-500 disabled:opacity-60 ${rasc ? 'border-indigo-400 font-semibold' : 'border-input'}`}
                           />
                           {salvando[item.id_dadospro] ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
                           ) : item.preco_sugerido != null && !rasc ? (
-                            <button title="Usar o preço sugerido" disabled={!podeEditar}
+                            <button title={todasLojas ? 'Usar o preço sugerido (em todas as lojas)' : 'Usar o preço sugerido'} disabled={!podeEditar}
                               onClick={() => gravar([{ item, preco: item.preco_sugerido as number }])}
-                              className="h-6 w-6 inline-flex items-center justify-center rounded text-indigo-700 hover:bg-indigo-100 disabled:opacity-40">
+                              className="h-5 w-5 inline-flex items-center justify-center rounded text-indigo-700 hover:bg-indigo-100 disabled:opacity-40">
                               <CornerDownLeft className="h-3.5 w-3.5" />
                             </button>
                           ) : rasc ? (
-                            <button title="Desmarcar" disabled={!podeEditar}
+                            <button title={todasLojas ? 'Desmarcar (em todas as lojas)' : 'Desmarcar'} disabled={!podeEditar}
                               onClick={() => gravar([{ item, preco: 0 }])}
-                              className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted disabled:opacity-40">
+                              className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted disabled:opacity-40">
                               <X className="h-3.5 w-3.5" />
                             </button>
-                          ) : <span className="w-6" />}
+                          ) : <span className="w-5" />}
                         </div>
                       </td>
-                      <td className="py-1.5 px-2 border-b text-right bg-indigo-50/30">
+                      <td className={`${td} text-right bg-indigo-50/30`}>
                         {margemNova != null ? <MargemCell value={margemNova} base={item.margem_hoje} /> : <span className="text-muted-foreground">—</span>}
                       </td>
-                      <td className="py-1.5 px-2 border-b bg-indigo-50/30">
+                      <td className={`${td} bg-indigo-50/30`}>
                         <AjusteStatus
                           item={item}
                           rascunho={rasc}
+                          filialAtual={Number(filialAtual)}
                           onHistorico={() => setHistorico(item)}
                           onRegravar={rasc && podeEditar ? () => gravar([{ item, preco: rasc.preco_novo }]) : undefined}
                         />
                       </td>
                     </>
                   )}
-                  <td className={`py-1.5 px-2 border-b text-right font-mono border-l ${item.impacto_mensal < -0.005 ? 'text-red-600' : item.impacto_mensal > 0.005 ? 'text-green-700' : ''}`}>
+                  <td className={`${td} text-right font-mono border-l ${item.impacto_mensal < -0.005 ? 'text-red-600' : item.impacto_mensal > 0.005 ? 'text-green-700' : ''}`}>
                     {fmt2(item.impacto_mensal)}
                   </td>
-                  <td className="py-1.5 px-2 border-b text-center">
-                    <button
-                      onClick={() => setCldSelecionado(item)}
-                      title="Ver cálculo CLD de hoje comparado com 2027"
-                      className="inline-flex items-center justify-center h-6 w-6 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
-                    >
-                      <Calculator className="h-3.5 w-3.5" />
-                    </button>
-                  </td>
                 </tr>
+                {aberto && (
+                  <tr>
+                    <td colSpan={colSpan} className="border-b p-0">
+                      <SimuladorDetalheLinha
+                        item={item}
+                        filialAtual={Number(filialAtual)}
+                        filialSel={aberto.filial}
+                        lojas={lojas}
+                        rascunho={rasc}
+                        simPath={simPathFilial}
+                        onTrocarLoja={(f) => setExpandido({ id: item.id_dadospro, filial: f })}
+                        onFechar={() => setExpandido(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
                 );
               })}
               {(hasMore || loadingMore) && items.length > 0 && (
@@ -855,22 +916,13 @@ export default function GiroSimuladorCBSView({ filialAtual, ajustadorLiberado = 
         </div>
       </Card>
 
-      {cldSelecionado && (
-        <GiroProdutoCLDModal
-          idDadospro={cldSelecionado.id_dadospro}
-          codFilial={cldSelecionado.cod_filial}
-          simulacao={cldSelecionado}
-          onClose={() => setCldSelecionado(null)}
-        />
-      )}
-
       {enviarAberto && (
         <EnviarPrecosModal
           filial={filialAtual}
           marcados={marcados}
           alterados={t?.ajuste_alterados ?? 0}
           destino={t?.ajustador_destino ?? 'fila'}
-          precosFiliais={t?.ajustador_precos_filiais ?? 0}
+          todasLojas={todasLojas}
           nomeProduto={(id) => items.find(i => i.id_dadospro === id)?.produto}
           onClose={(enviou) => { setEnviarAberto(false); if (enviou) setRefresh(r => r + 1); }}
         />
