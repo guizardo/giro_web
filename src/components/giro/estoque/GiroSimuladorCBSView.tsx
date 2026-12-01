@@ -16,7 +16,7 @@ import { useGiroInfiniteList } from '@/hooks/useGiroInfiniteList';
 import { downloadXlsx } from '@/lib/exportXlsx';
 import {
   ChevronUp, ChevronDown, ChevronsUpDown, ChevronRight, SlidersHorizontal, X, Search,
-  Loader2, Download, AlertTriangle, Play, CornerDownLeft, Send, CheckCheck, Link2,
+  Loader2, Download, AlertTriangle, Play, CornerDownLeft, Send, CheckCheck, Link2, Calculator,
 } from 'lucide-react';
 import {
   AjusteStatus, EnviarPrecosModal, HistoricoAjusteModal, margemNoPreco, parsePreco,
@@ -833,7 +833,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                 <Th col="aliquota_cbs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left">{regimeSimples ? 'CST' : 'cClass'}</Th>
                 <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left" title="Benefício de CBS/IBS em 2027 comparado com o PIS/COFINS de hoje">Benef.</Th>
                 <Th col="venda_30d" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Venda dos últimos 30 dias">Vd 30d</Th>
-                <Th col="preco" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Preço da loja. Clique no preço para ver o cálculo completo embaixo do produto.">Preço</Th>
+                <Th col="preco" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Preço da loja. Clique no preço (ou na calculadora ao lado do produto) para ver o cálculo completo embaixo do produto.">Preço</Th>
                 <Th col="margem_hoje" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Margem CLD hoje">Mg hoje</Th>
                 <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title={regimeSimples ? 'PIS/COFINS no DAS' : 'PIS + COFINS a pagar'}>PIS/COF</Th>
                 <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l"
@@ -929,6 +929,18 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                   );
                 };
 
+                // Botão explícito para abrir/fechar o cálculo completo da loja embaixo do produto
+                const botaoCalculo = (l: Linha) => {
+                  const sel = aberto?.filial === l.filial;
+                  return (
+                    <button onClick={() => abrirDetalhe(item.id_dadospro, l.filial)}
+                      title={`${sel ? 'Fechar' : 'Ver'} o cálculo completo da loja ${l.filial} (CLD de hoje, CBS/IBS 2027 e preço sugerido)`}
+                      className={`shrink-0 inline-flex items-center justify-center h-5 w-5 rounded border ${sel ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-100'}`}>
+                      <Calculator className="h-3 w-3" />
+                    </button>
+                  );
+                };
+
                 const principal = linhas[0];
                 const outrasLinhas = linhas.slice(1);
                 const lojasVisiveis = outrasLinhas.length > 0 && (abrirTodasLojas || !!lojasAbertas[item.id_dadospro]);
@@ -940,6 +952,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                 <tr className={`hover:bg-muted/40 ${aberto ? 'bg-indigo-50/60' : item.alterado_retaguarda ? 'bg-red-50/70' : item.beneficio === 'perdeu' ? 'bg-red-50/50' : item.beneficio === 'ganhou' ? 'bg-green-50/50' : ''}`}>
                   <td className={`${td} font-medium max-w-[300px]`} title={`${item.cod_pro ? item.cod_pro + ' · ' : ''}${item.produto} · ${item.secao} · ${item.grupo}`}>
                     <div className="flex items-center gap-1 min-w-0">
+                    {botaoCalculo(principal)}
                     {outrasLinhas.length > 0 && (
                       <button
                         onClick={() => setLojasAbertas(a => ({ ...a, [item.id_dadospro]: !lojasVisiveis }))}
@@ -998,7 +1011,10 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                   return (
                     <tr key={`${item.id_dadospro}-L${l.filial}`} className="bg-slate-50/70 text-muted-foreground hover:bg-muted/40">
                       <td className={`${td} pl-5 text-[11px]`} colSpan={4}>
-                        <span className="text-foreground/70">↳ Loja {l.filial}</span>
+                        <span className="inline-flex items-center gap-1 align-middle">
+                          {botaoCalculo(l)}
+                          <span className="text-foreground/70">↳ Loja {l.filial}</span>
+                        </span>
                         {diferente && <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 text-[9px] font-semibold text-amber-800" title="Preço diferente da loja da tela">preço diferente</span>}
                       </td>
                       <td className={`${td} text-right font-mono`}>{f.venda_30d != null ? fmt2(f.venda_30d) : '—'}</td>
