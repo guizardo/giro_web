@@ -5,7 +5,7 @@ import {
   GiroSimuladorCBSItem, GiroSimuladorCBSTotais, GiroBeneficioCBS, CURVA_GIRO, GiroCenarioICMS,
   GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos, GiroSimPrecoFilial,
 } from '@/types/giro';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -16,7 +16,7 @@ import { useGiroInfiniteList } from '@/hooks/useGiroInfiniteList';
 import { downloadXlsx } from '@/lib/exportXlsx';
 import {
   ChevronUp, ChevronDown, ChevronsUpDown, ChevronRight, SlidersHorizontal, X, Search,
-  Loader2, Download, AlertTriangle, Play, CornerDownLeft, Send, CheckCheck, Link2, Calculator,
+  Loader2, Download, AlertTriangle, Play, CornerDownLeft, Send, CheckCheck, Link2, Calculator, Settings2,
 } from 'lucide-react';
 import {
   AjusteStatus, EnviarPrecosModal, HistoricoAjusteModal, margemNoPreco, parsePreco,
@@ -181,6 +181,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   const [soSemClass, setSoSemClass]     = useState(false);
   const [soPerdeMargem, setSoPerdeMargem] = useState(false);
   const [showFilters, setShowFilters]   = useState(false);
+  // Card de parâmetros (alíquotas, ICMS, margem-alvo) e avisos: fechado por padrão
+  const [showParams, setShowParams]     = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   // Linha de detalhe aberta embaixo do produto: loja escolhida (clique no preço)
@@ -207,6 +209,14 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   const consolidado = filialAtual === '0';
   const hasFilters = !!curva;
   const paramAlterado = JSON.stringify(paramEdit) !== JSON.stringify(param);
+  // lembra se o usuário deixou o card de parâmetros aberto
+  useEffect(() => {
+    try { if (localStorage.getItem('giro.simcbs.params') === '1') setShowParams(true); } catch { /* sem storage */ }
+  }, []);
+  const alternarParams = () => setShowParams(v => {
+    try { localStorage.setItem('giro.simcbs.params', v ? '0' : '1'); } catch { /* sem storage */ }
+    return !v;
+  });
 
   useEffect(() => {
     apiFetchClient<{ secoes?: GiroSecaoGrupos[] }>('/api/giro/secoes-grupos')
@@ -535,7 +545,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
 
   return (
     <div className="h-full flex flex-col gap-3 p-4 overflow-hidden">
-      <div className="shrink-0">
+      <div className="shrink-0 flex items-start gap-3">
+        <div className="min-w-0 flex-1">
         <h1 className="text-xl font-bold tracking-tight">Simulador CBS/IBS 2027</h1>
         <p className="text-muted-foreground text-sm">
           {loading ? 'Calculando...' : `${items.length} de ${t?.produtos ?? 0} produtos`}
@@ -543,10 +554,32 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
           {' · '}{regimeSimples
             ? 'Simples Nacional (DAS): PIS/COFINS da partilha viram CBS+IBS, sem segregação de monofásicos'
             : `PIS/COFINS substituídos por CBS ${param.aliquota}% + IBS ${param.ibsUf}% UF + ${param.ibsMun}% Mun · ${CENARIO_LABEL[param.cenario]} · crédito de CBS/IBS na compra`}
+          {toNum(param.margemAlvo) ? ` · margem-alvo ${param.margemAlvo}%` : ''}
         </p>
+        </div>
+        <div className="shrink-0 flex items-center gap-2">
+          <button onClick={alternarParams}
+            title={showParams ? 'Esconder os parâmetros da simulação' : 'Mostrar os parâmetros da simulação (alíquotas, ICMS, crédito do Simples, margem-alvo) e os avisos'}
+            className={`relative inline-flex items-center gap-1.5 h-8 px-2.5 text-xs border rounded-md ${showParams ? 'border-primary bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+            <Settings2 className="h-3.5 w-3.5" /> Parâmetros
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showParams ? 'rotate-180' : ''}`} />
+            {!showParams && (regimeSimples || !!t?.sem_cclasstrib) && (
+              <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white" title="Há avisos no card de parâmetros" />
+            )}
+          </button>
+          <button
+            onClick={() => setExportando(true)}
+            disabled={exportando || loading}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs border rounded-md text-muted-foreground hover:text-foreground disabled:opacity-50"
+          >
+            {exportando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            Exportar Excel
+          </button>
+        </div>
       </div>
 
-      {/* Parâmetros da simulação */}
+      {/* Parâmetros da simulação e avisos (abre pelo botão Parâmetros) */}
+      {showParams && (<>
       <div className="shrink-0 rounded-lg border bg-muted/30 p-3 flex flex-wrap items-end gap-3">
         {regimeSimples ? (
           <>
@@ -634,6 +667,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         </div>
       )}
 
+      </>)}
+
       {/* Ajustador de preço */}
       {ajustador && (
         <div className={`shrink-0 rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center gap-3 ${tabelaOk ? 'border-indigo-200 bg-indigo-50/60' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
@@ -689,31 +724,27 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
       {/* KPIs (os clicáveis filtram a lista) */}
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 shrink-0">
         {kpis.map(({ label, value, color, onClick, ativo }) => (
-          <Card
+          <div
             key={label}
             onClick={onClick}
-            className={`${onClick ? 'cursor-pointer hover:bg-muted/40' : ''} ${ativo ? 'ring-2 ring-primary' : ''}`}
+            className={`rounded-md border bg-card px-2.5 py-1 ${onClick ? 'cursor-pointer hover:bg-muted/40' : ''} ${ativo ? 'ring-2 ring-primary' : ''}`}
           >
-            <CardHeader className="pb-0 pt-2 px-3">
-              <CardTitle className="text-[11px] text-muted-foreground font-medium">{label}</CardTitle>
-            </CardHeader>
-            <CardContent className="px-3 pb-2">
-              <p className={`text-lg font-bold ${color}`}>{value}</p>
-            </CardContent>
-          </Card>
+            <p className="truncate text-[10px] leading-tight text-muted-foreground" title={label}>{label}</p>
+            <p className={`text-base font-bold leading-tight ${color}`}>{value}</p>
+          </div>
         ))}
       </div>
 
       {/* Busca, seção/grupo, benefício, filtros, exportar */}
-      <div className="flex flex-wrap items-center gap-3 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
         <form onSubmit={(e) => { e.preventDefault(); setBusca((buscaInputRef.current?.value ?? '').trim()); }} className="flex items-center gap-2">
           <input
             ref={buscaInputRef}
             placeholder="Produto / seção / grupo / código..."
-            className="h-9 w-56 rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm uppercase outline-none placeholder:text-muted-foreground placeholder:normal-case focus-visible:border-ring"
+            className="h-8 w-48 rounded-md border border-input bg-transparent px-2.5 py-1 text-sm uppercase outline-none placeholder:text-muted-foreground placeholder:normal-case focus-visible:border-ring"
           />
-          <button type="submit" disabled={loading} className="inline-flex items-center gap-1.5 h-9 px-3 text-sm border rounded-md text-muted-foreground hover:text-foreground disabled:opacity-50">
-            <Search className="h-4 w-4" /> Aplicar
+          <button type="submit" disabled={loading} title="Aplicar a busca" className="inline-flex items-center justify-center h-8 w-8 border rounded-md text-muted-foreground hover:text-foreground disabled:opacity-50">
+            <Search className="h-4 w-4" />
           </button>
           {busca && (
             <button type="button" onClick={() => { if (buscaInputRef.current) buscaInputRef.current.value = ''; setBusca(''); }} className="text-muted-foreground hover:text-foreground">
@@ -725,14 +756,14 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         {!!secoes?.length && (
           <div className="flex items-center gap-2">
             <Select value={secao || 'all'} onValueChange={(v) => { setSecao(!v || v === 'all' ? '' : v); setGrupoId(''); }}>
-              <SelectTrigger className="w-52 h-9"><SelectValue placeholder="Seção" /></SelectTrigger>
+              <SelectTrigger className="w-44 h-8 text-xs"><SelectValue placeholder="Seção" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todas as seções</SelectItem>
                 {secoes.map(s => <SelectItem key={s.codigo} value={String(s.codigo)}>{s.descricao || `Seção ${s.codigo}`}</SelectItem>)}
               </SelectContent>
             </Select>
             <Select value={grupoId || 'all'} onValueChange={(v) => setGrupoId(!v || v === 'all' ? '' : v)} disabled={!secao || grupos.length === 0}>
-              <SelectTrigger className="w-48 h-9"><SelectValue placeholder="Grupo" /></SelectTrigger>
+              <SelectTrigger className="w-40 h-8 text-xs"><SelectValue placeholder="Grupo" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todos os grupos</SelectItem>
                 {grupos.map(g => <SelectItem key={g.id} value={g.id}>{g.descricao || `Grupo ${g.grupo}`}</SelectItem>)}
@@ -751,7 +782,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
             <button
               key={v || 'todos'}
               onClick={() => setBeneficio(v)}
-              className={`h-9 px-3 border-r last:border-0 ${beneficio === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`h-8 px-2.5 border-r last:border-0 ${beneficio === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
             >
               {label}
             </button>
@@ -763,7 +794,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
             title={`${todasLojas
               ? 'Marcado: o preço marcado (ou desmarcado) numa loja vale para todas as lojas, inclusive as inativas, e o envio troca em todas. Desmarque para trabalhar o preço de cada loja.'
               : 'Desmarcado: cada loja tem o seu preço novo (abra as lojas do produto para editar cada uma). Marque para usar o mesmo preço em todas.'}\nConfiguração do Retaguarda: ${precoUnicoConfig ? 'mesmo preço em todas as filiais' : 'preço por filial'} (CONFIG.PRECOS_FILIAIS = ${totais?.ajustador_precos_filiais ?? 0}).`}
-            className={`inline-flex items-center gap-1.5 h-9 px-2 text-xs border rounded-md cursor-pointer select-none ${todasLojas ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
+            className={`inline-flex items-center gap-1.5 h-8 px-2 text-xs border rounded-md cursor-pointer select-none whitespace-nowrap ${todasLojas ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
             <input type="checkbox" checked={todasLojas}
               onChange={e => setPrecoIgualManual(e.target.checked)} />
             <Link2 className="h-3.5 w-3.5" /> Preço igual em todas as lojas
@@ -772,7 +803,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         {(t?.filiais_ativas ?? 0) > 1 && (
           <button onClick={() => { setAbrirTodasLojas(v => !v); setLojasAbertas({}); }}
             title="Mostra (ou esconde), embaixo de cada produto, uma linha por loja ativa com o cálculo, o sugerido e o preço novo da loja"
-            className={`inline-flex items-center gap-1.5 h-9 px-2 text-xs border rounded-md ${abrirTodasLojas ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
+            className={`inline-flex items-center gap-1.5 h-8 px-2 text-xs border rounded-md whitespace-nowrap ${abrirTodasLojas ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
             <ChevronRight className={`h-3.5 w-3.5 transition-transform ${abrirTodasLojas ? 'rotate-90' : ''}`} />
             {abrirTodasLojas ? 'Fechar lojas' : 'Abrir lojas de todos'}
           </button>
@@ -780,17 +811,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
 
         <button
           onClick={() => setShowFilters(v => !v)}
-          className={`inline-flex items-center gap-2 h-9 px-3 text-sm border rounded-md ${showFilters || hasFilters ? 'bg-primary text-primary-foreground border-primary' : 'text-muted-foreground hover:text-foreground'}`}
+          className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs border rounded-md ${showFilters || hasFilters ? 'bg-primary text-primary-foreground border-primary' : 'text-muted-foreground hover:text-foreground'}`}
         >
-          <SlidersHorizontal className="h-4 w-4" /> Filtros
-        </button>
-        <button
-          onClick={() => setExportando(true)}
-          disabled={exportando || loading}
-          className="inline-flex items-center gap-2 h-9 px-3 text-sm border rounded-md text-muted-foreground hover:text-foreground disabled:opacity-50"
-        >
-          {exportando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-          Exportar Excel
+          <SlidersHorizontal className="h-3.5 w-3.5" /> Filtros
         </button>
       </div>
 
