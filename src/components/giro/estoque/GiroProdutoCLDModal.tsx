@@ -5,6 +5,43 @@ import { GiroProdutoCLD, GiroProdutoCLDResponse, GiroSimuladorCBSItem } from '@/
 import { qs } from '@/lib/utils';
 import { useGiroFetch } from '@/hooks/useGiroFetch';
 import { X, Loader2 } from 'lucide-react';
+import { fecharNota, CenarioICMS, ComposicaoNota } from '@/lib/fechamentoRTC';
+
+// Parâmetros da simulação usados para refazer a nota no preço novo
+export interface ParamRTC {
+  aliquotaCbs: number;   // CBS cheia (%) da tela
+  ibsUf:       number;
+  ibsMun:      number;
+  cenario:     CenarioICMS;
+}
+const PARAM_RTC_PADRAO: ParamRTC = { aliquotaCbs: 11.3, ibsUf: 0.05, ibsMun: 0.05, cenario: 'base_icms' };
+const perc4 = (v: number) => Math.round(v * 10000) / 10000;
+const igual2 = (x: number | null | undefined, y: number) => x == null || Math.abs(x - y) < 0.005;
+
+// Refaz a venda do produto no preço alvo com a mesma rotina do MVC (FecharNota), para
+// a coluna "2027 no preço novo" sair centavo a centavo. As alíquotas são validadas
+// refazendo primeiro a venda no preço atual: se não reproduzir o que o MVC devolveu,
+// retorna null (a tela usa a proporção).
+function notaNoPreco(s: GiroSimuladorCBSItem, cld: GiroProdutoCLD, preco: number, p: ParamRTC): ComposicaoNota | null {
+  if (s.base_iva == null || s.icms_2027 == null || s.preco <= 0) return null;
+  const pCbs = s.aliquota_cbs_efetiva;
+  const pIbs = s.aliquota_ibs_efetiva ?? 0;
+  // IBS-UF e IBS-Mun: parâmetro × fator de redução do produto (fator = CBS efetiva / CBS cheia)
+  const fator = p.aliquotaCbs > 0 ? pCbs / p.aliquotaCbs : 1;
+  let pUf = perc4(p.ibsUf * fator), pMun = perc4(p.ibsMun * fator);
+  if (Math.abs(pUf + pMun - pIbs) > 0.00005) { pUf = perc4(pIbs / 2); pMun = perc4(pIbs - pUf); }
+  // ICMS + FCP da saída: do cadastro; senão o efetivo do preço atual
+  const a = cld.aliquotas_custos;
+  const candidatos = [perc4(a.icms + (a.fcp ?? 0)), perc4(a.icms),
+    perc4(s.icms_2027 / (p.cenario === 'base_icms' ? s.preco : s.preco - s.cbs_debito) * 100)];
+  for (const pIcms of candidatos) {
+    const atual = fecharNota(s.preco, pCbs, pUf, pMun, pIcms, p.cenario);
+    if (!atual || !igual2(s.base_iva, atual.base) || !igual2(s.icms_2027, atual.icms)
+      || !igual2(s.cbs_valor, atual.cbs) || !igual2(s.ibs_valor, atual.ibs)) continue;
+    return fecharNota(preco, pCbs, pUf, pMun, pIcms, p.cenario);
+  }
+  return null;
+}
 
 interface Props {
   idDadospro: number;
@@ -61,9 +98,10 @@ const COR_ROTULO: Record<TipoLinha, string> = {
   res:   'text-muted-foreground',
 };
 
-function Comparativo2027({ s, cld, precoNovo, credSimples }: {
+function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
   s: GiroSimuladorCBSItem; cld: GiroProdutoCLD; precoNovo?: number | null;
   credSimples?: string;   // "Crédito fornec. Simples (%)" da tela: limite do crédito de fornecedor do Simples
+  paramRtc?: ParamRTC;
 }) {
   // |v| < 0,005 sai como 0,00 (sem "-0,00" de arredondamento)
   const fmt = (v: number | null | undefined) => v == null ? '—'
@@ -82,6 +120,8 @@ function Comparativo2027({ s, cld, precoNovo, credSimples }: {
   const pAlvo = temAlvo ? (alvo as number) : 0;
   const f = temAlvo ? pAlvo / s.preco : 1;
   const esc = (v: number | null | undefined) => v == null ? null : v * f;
+  // Venda no preço alvo refeita como no MVC (sem ela, proporção do preço atual)
+  const notaA = temAlvo && !simples ? notaNoPreco(s, cld, pAlvo, paramRtc ?? PARAM_RTC_PADRAO) : null;
 
   // Custo fixo + comissão (% sobre o preço)
   const pFixo = ((a.custo_fixo ?? 0) + (a.comissao ?? 0)) / 100;
@@ -94,14 +134,14 @@ function Comparativo2027({ s, cld, precoNovo, credSimples }: {
   const icmsDeb27  = temIcms27 ? s.icms_2027 as number : null;
   const icmsPag27  = temIcms27 ? s.icms_pagar_2027 as number : null;
   const icmsCred27 = temIcms27 ? (s.icms_2027 as number) - (s.icms_pagar_2027 as number) : null;
-  const icmsDebA   = icmsDeb27 != null ? icmsDeb27 * f : null;
+  const icmsDebA   = notaA ? notaA.icms : icmsDeb27 != null ? icmsDeb27 * f : null;
   const icmsPagA   = icmsDebA != null && icmsCred27 != null ? icmsDebA - icmsCred27 : null;
 
   // Federal: PIS/COFINS hoje, CBS/IBS em 2027
   const fedDebH  = cld.impostos_debitos.pis  + cld.impostos_debitos.cofins;
   const fedCredH = cld.impostos_creditos.pis + cld.impostos_creditos.cofins;
   const fedPagH  = cld.impostos_a_pagar.pis  + cld.impostos_a_pagar.cofins;
-  const fedDebA  = s.cbs_debito * f;
+  const fedDebA  = notaA ? notaA.cbs + notaA.ibs : s.cbs_debito * f;
   const fedPagA  = fedDebA - s.cbs_credito;
 
   // Custo CLD no preço alvo: soma das parcelas (com o ICMS do simulador) ou, sem ele, a fórmula
@@ -145,12 +185,12 @@ function Comparativo2027({ s, cld, precoNovo, credSimples }: {
     { label: 'ICMS a pagar', hoje: fmt(icmsPagH), futuro: fmt(icmsPag27), alvo: fmt(icmsPagA), tipo: 'icms', destaque: true },
 
     ...(s.base_iva != null ? [
-      { label: 'Base CBS/IBS', hoje: '—', futuro: fmt(s.base_iva), alvo: fmt(esc(s.base_iva)), tipo: 'fed' } as LinhaComp,
+      { label: 'Base CBS/IBS', hoje: '—', futuro: fmt(s.base_iva), alvo: fmt(notaA ? notaA.base : esc(s.base_iva)), tipo: 'fed' } as LinhaComp,
     ] : []),
     { label: 'Débito federal na venda',
       hoje: fmt(fedDebH),
       futuro: s.cbs_valor != null ? `${fmt(s.cbs_debito)} (CBS ${fmt(s.cbs_valor)} · IBS ${fmt(s.ibs_valor ?? 0)})` : fmt(s.cbs_debito),
-      alvo: s.cbs_valor != null ? `${fmt(fedDebA)} (CBS ${fmt(esc(s.cbs_valor))} · IBS ${fmt(esc(s.ibs_valor ?? 0))})` : fmt(fedDebA),
+      alvo: s.cbs_valor != null ? `${fmt(fedDebA)} (CBS ${fmt(notaA ? notaA.cbs : esc(s.cbs_valor))} · IBS ${fmt(notaA ? notaA.ibs : esc(s.ibs_valor ?? 0))})` : fmt(fedDebA),
       tipo: 'fed' },
     { label: 'Crédito federal (última NF)', hoje: neg(fedCredH),
       // Fornecedor do Simples: crédito limitado ao que ele recolhe no DAS (LC 214/2025,
@@ -266,12 +306,13 @@ function Bloco({ titulo, linhas }: { titulo: string; linhas: [string, string][] 
 // Conteúdo do CLD (resumo, comparativo 2027, CSTs e blocos de impostos). Usado no
 // modal e, no Simulador CBS/IBS, na linha de detalhe aberta embaixo do produto
 // (layout "linha": tudo lado a lado para caber na largura da tabela).
-export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, credSimples, layout = 'modal', onCarregado }: {
+export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, credSimples, paramRtc, layout = 'modal', onCarregado }: {
   idDadospro:   number;
   codFilial:    number;
   simulacao?:   GiroSimuladorCBSItem;
   precoNovo?:   number | null;        // preço novo marcado: 3ª coluna do comparativo 2027
   credSimples?: string;               // % de crédito de fornecedor do Simples (parâmetro da tela)
+  paramRtc?:    ParamRTC;             // alíquotas/cenário da tela para refazer a nota no preço novo
   layout?:      'modal' | 'linha';
   onCarregado?: (cld: GiroProdutoCLD) => void;
 }) {
@@ -317,7 +358,7 @@ export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, credSi
 
   const comparativo = simulacao && (
     <>
-      <Comparativo2027 s={simulacao} cld={cld} precoNovo={precoNovo} credSimples={credSimples} />
+      <Comparativo2027 s={simulacao} cld={cld} precoNovo={precoNovo} credSimples={credSimples} paramRtc={paramRtc} />
       {simulacao.aliq_das_hoje == null && Math.abs(simulacao.margem_hoje - cld.margem_cld) > 0.01 && (
         <p className="text-[11px] text-amber-700">
           Margem de hoje no simulador ({fmt2(simulacao.margem_hoje)}%) difere do CLD ({fmt2(cld.margem_cld)}%):

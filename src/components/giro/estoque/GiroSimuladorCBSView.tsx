@@ -1071,6 +1071,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                         rascunho={rascunhoDe(principal)}
                         simPath={simPathFilial}
                         credSimples={param.credSimples}
+                        paramRtc={{ aliquotaCbs: num(param.aliquota, 11.3), ibsUf: num(param.ibsUf, 0.05), ibsMun: num(param.ibsMun, 0.05), cenario: param.cenario }}
                         onTrocarLoja={(f) => setExpandido({ id: item.id_dadospro, filial: f })}
                         onFechar={() => setExpandido(null)}
                       />
