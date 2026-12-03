@@ -125,11 +125,34 @@ function ClassTribCell({ item }: { item: GiroSimuladorCBSItem }) {
   );
 }
 
-function MargemCell({ value, base }: { value: number; base?: number }) {
+function MargemCell({ value, base, forte }: { value: number; base?: number; forte?: boolean }) {
   const caiu = base !== undefined && value < base - 0.005;
   const subiu = base !== undefined && value > base + 0.005;
   const color = value < 0 ? 'text-red-600 font-semibold' : caiu ? 'text-red-600' : subiu ? 'text-green-700' : '';
-  return <span className={`font-mono ${color}`}>{fmtPct(value)}</span>;
+  return <span className={`font-mono ${forte ? 'font-semibold' : ''} ${color}`}>{fmtPct(value)}</span>;
+}
+
+// Seta "antes → depois" entre as colunas de um grupo (Tributo, Margem, Preço)
+function Seta() {
+  return <span className="mr-1 text-muted-foreground/40" aria-hidden>→</span>;
+}
+
+// Tributo antes → depois: pagar mais em 2027 piora (vermelho), pagar menos melhora (verde)
+function corTributo(antes?: number | null, depois?: number | null): string {
+  if (antes == null || depois == null) return '';
+  return depois > antes + 0.005 ? 'text-red-600' : depois < antes - 0.005 ? 'text-green-700' : '';
+}
+
+// Cabeçalho de grupo (1ª linha do cabeçalho): Tributo, Margem, Preço
+function ThGrupo({ children, colSpan, title, className = '' }: {
+  children: React.ReactNode; colSpan: number; title?: string; className?: string;
+}) {
+  return (
+    <th colSpan={colSpan} title={title}
+      className={`whitespace-nowrap border-b border-l bg-white px-1.5 pt-1 pb-0.5 text-center text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ${className}`}>
+      {children}
+    </th>
+  );
 }
 
 function SortIcon({ col, sortKey, sortDir }: { col: SortKey; sortKey: SortKey; sortDir: SortDir }) {
@@ -137,13 +160,14 @@ function SortIcon({ col, sortKey, sortDir }: { col: SortKey; sortKey: SortKey; s
   return sortDir === 'asc' ? <ChevronUp className="inline h-3 w-3 ml-1" /> : <ChevronDown className="inline h-3 w-3 ml-1" />;
 }
 
-function Th({ children, col, sortKey, sortDir, onSort, className = '', title }: {
+function Th({ children, col, sortKey, sortDir, onSort, className = '', title, rowSpan }: {
   children: React.ReactNode; col?: SortKey; sortKey: SortKey; sortDir: SortDir;
-  onSort: (k: SortKey) => void; className?: string; title?: string;
+  onSort: (k: SortKey) => void; className?: string; title?: string; rowSpan?: number;
 }) {
-  if (!col) return <th title={title} className={`whitespace-nowrap font-medium py-1.5 px-1.5 border-b bg-white ${className}`}>{children}</th>;
+  if (!col) return <th rowSpan={rowSpan} title={title} className={`whitespace-nowrap font-medium py-1.5 px-1.5 border-b bg-white ${className}`}>{children}</th>;
   return (
     <th
+      rowSpan={rowSpan}
       title={title}
       className={`cursor-pointer select-none hover:bg-muted/60 whitespace-nowrap font-medium py-1.5 px-1.5 border-b bg-white ${className}`}
       onClick={() => onSort(col)}
@@ -850,28 +874,36 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         <div ref={scrollRef} className="h-full overflow-auto">
           <table className="w-full text-xs border-separate border-spacing-0">
             <thead className="sticky top-0 z-10 bg-white">
+              {/* 1ª linha: colunas soltas (2 linhas de altura) e os grupos antes → depois */}
               <tr>
-                <Th col="produto" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left min-w-[200px]">Produto</Th>
-                <Th col="curva" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left" title="Curva de giro">Cv</Th>
-                <Th col="aliquota_cbs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left">{regimeSimples ? 'CST' : 'cClass'}</Th>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left" title="Benefício de CBS/IBS em 2027 comparado com o PIS/COFINS de hoje">Benef.</Th>
-                <Th col="venda_30d" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Venda dos últimos 30 dias">Vd 30d</Th>
-                <Th col="preco" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Preço da loja. Clique no preço (ou na calculadora ao lado do produto) para ver o cálculo completo embaixo do produto.">Preço</Th>
-                <Th col="margem_hoje" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Margem CLD hoje">Mg hoje</Th>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title={regimeSimples ? 'PIS/COFINS no DAS' : 'PIS + COFINS a pagar'}>PIS/COF</Th>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l"
-                  title={regimeSimples ? 'CBS + IBS no DAS' : 'Débito de CBS + IBS na venda menos o crédito da última compra'}>CBS+IBS</Th>
-                <Th col="margem_2027" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Margem CLD 2027 no preço atual">Mg 2027</Th>
-                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Preço que mantém a margem (ou atinge a margem-alvo), arredondado para cima no centavo">Sugerido</Th>
-                <Th col="variacao_perc" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Variação do preço sugerido sobre o atual">Var.</Th>
+                <Th rowSpan={2} col="produto" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left align-bottom min-w-[200px]">Produto</Th>
+                <Th rowSpan={2} col="curva" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left align-bottom" title="Curva de giro">Cv</Th>
+                <Th rowSpan={2} col="aliquota_cbs" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left align-bottom">{regimeSimples ? 'CST' : 'cClass'}</Th>
+                <Th rowSpan={2} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left align-bottom" title="Benefício de CBS/IBS em 2027 comparado com o PIS/COFINS de hoje">Benef.</Th>
+                <Th rowSpan={2} col="venda_30d" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right align-bottom" title="Venda dos últimos 30 dias">Vd 30d</Th>
+                <ThGrupo colSpan={2} title="Tributo sobre a venda: PIS/COFINS de hoje → CBS+IBS de 2027">Tributo</ThGrupo>
+                <ThGrupo colSpan={ajustador ? 3 : 2} title="Margem CLD: hoje → 2027 no preço atual → 2027 no preço novo">Margem</ThGrupo>
+                <ThGrupo colSpan={ajustador ? 3 : 2} title="Preço: atual → sugerido → novo (o que vai para o Retaguarda)">Preço</ThGrupo>
+                <Th rowSpan={2} col="variacao_perc" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right align-bottom border-l" title="Variação do preço sugerido sobre o atual">Var.</Th>
                 {ajustador && (
-                  <>
-                    <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l bg-indigo-50/60" title="Preço que será enviado ao Retaguarda. Enter grava; vazio desmarca.">Preço novo</Th>
-                    <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right bg-indigo-50/60" title="Margem 2027 no preço novo">Mg nova</Th>
-                    <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left bg-indigo-50/60">Ajuste</Th>
-                  </>
+                  <Th rowSpan={2} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left align-bottom border-l bg-indigo-50/60">Ajuste</Th>
                 )}
-                <Th col="impacto_mensal" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Impacto mensal no lucro (venda 30d × diferença de lucro)">Impacto</Th>
+                <Th rowSpan={2} col="impacto_mensal" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right align-bottom border-l" title="Impacto mensal no lucro (venda 30d × diferença de lucro)">Impacto</Th>
+              </tr>
+              <tr>
+                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title={regimeSimples ? 'PIS/COFINS no DAS' : 'PIS + COFINS a pagar hoje'}>PIS/COF</Th>
+                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right"
+                  title={regimeSimples ? 'CBS + IBS no DAS' : 'Débito de CBS + IBS na venda menos o crédito da última compra'}><Seta />CBS+IBS</Th>
+                <Th col="margem_hoje" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Margem CLD hoje">Hoje</Th>
+                <Th col="margem_2027" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Margem CLD 2027 no preço atual"><Seta />2027</Th>
+                {ajustador && (
+                  <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right bg-indigo-50/60" title="Margem 2027 no preço novo"><Seta />Nova</Th>
+                )}
+                <Th col="preco" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="Preço da loja. Clique no preço (ou na calculadora ao lado do produto) para ver o cálculo completo embaixo do produto.">Atual</Th>
+                <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Preço que mantém a margem (ou atinge a margem-alvo), arredondado para cima no centavo"><Seta />Sugerido</Th>
+                {ajustador && (
+                  <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right bg-indigo-50/60" title="Preço que será enviado ao Retaguarda. Enter grava; vazio desmarca."><Seta />Novo</Th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -883,17 +915,50 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                 const aberto = expandido?.id === item.id_dadospro ? expandido : null;
                 const td = 'py-1 px-1.5 border-b';
 
-                // Preço novo / margem nova / situação de uma linha (loja da tela ou outra)
-                const celulasAjuste = (l: Linha) => {
+                // Preço novo / margem nova / situação de uma linha (loja da tela ou outra):
+                // cada uma vai no seu grupo (Margem → Nova, Preço → Novo, Ajuste)
+                const dadosAjuste = (l: Linha) => {
                   const k = chaveLinha(l);
                   const rasc = rascunhoDe(l);
                   const texto = edits[k];
                   const precoTela = texto !== undefined ? parsePreco(texto) : rasc?.preco_novo ?? null;
                   const margemNova = precoTela != null && precoTela > 0 ? margemNoPreco(l, precoTela) : null;
+                  return { k, rasc, texto, precoTela, margemNova };
+                };
+
+                const celulaMargemNova = (l: Linha) => {
+                  const { margemNova } = dadosAjuste(l);
+                  return (
+                    <td className={`${td} text-right bg-indigo-50/30`}>
+                      {margemNova != null
+                        ? <><Seta /><MargemCell value={margemNova} base={l.margem_hoje} forte /></>
+                        : <span className="text-muted-foreground">—</span>}
+                    </td>
+                  );
+                };
+
+                const celulaAjuste = (l: Linha) => {
+                  const { rasc } = dadosAjuste(l);
+                  return (
+                    <td className={`${td} border-l bg-indigo-50/30`}>
+                      <AjusteStatus
+                        item={l}
+                        rascunho={rasc}
+                        filialAtual={l.filial}
+                        onHistorico={() => setHistorico(item)}
+                        onRegravar={rasc && podeEditar ? () => gravar([{ linha: l, preco: rasc.preco_novo, irmas: linhas }]) : undefined}
+                      />
+                    </td>
+                  );
+                };
+
+                const celulaPrecoNovo = (l: Linha) => {
+                  const { k, rasc, texto } = dadosAjuste(l);
                   return (
                     <>
-                      <td className="py-0.5 px-1.5 border-b border-l bg-indigo-50/30">
+                      <td className="py-0.5 px-1.5 border-b bg-indigo-50/30">
                         <div className="flex items-center justify-end gap-0.5">
+                          <Seta />
                           <input
                             value={texto ?? (rasc ? fmt2(rasc.preco_novo) : '')}
                             placeholder={l.preco_sugerido != null ? fmt2(l.preco_sugerido) : ''}
@@ -923,18 +988,6 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                             </button>
                           ) : <span className="w-5" />}
                         </div>
-                      </td>
-                      <td className={`${td} text-right bg-indigo-50/30`}>
-                        {margemNova != null ? <MargemCell value={margemNova} base={l.margem_hoje} /> : <span className="text-muted-foreground">—</span>}
-                      </td>
-                      <td className={`${td} bg-indigo-50/30`}>
-                        <AjusteStatus
-                          item={l}
-                          rascunho={rasc}
-                          filialAtual={l.filial}
-                          onHistorico={() => setHistorico(item)}
-                          onRegravar={rasc && podeEditar ? () => gravar([{ linha: l, preco: rasc.preco_novo, irmas: linhas }]) : undefined}
-                        />
                       </td>
                     </>
                   );
@@ -1008,21 +1061,28 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                   </td>
                   <td className={td}><BeneficioBadge beneficio={item.beneficio} /></td>
                   <td className={`${td} text-right font-mono`}>{fmt2(item.venda_30d)}</td>
-                  <td className={`${td} text-right whitespace-nowrap`}>
+                  {/* Tributo: PIS/COF hoje → CBS+IBS 2027 */}
+                  <td className={`${td} text-right font-mono text-muted-foreground border-l`}>{fmt2(item.pis_cofins_pagar)}</td>
+                  <td className={`${td} text-right font-mono whitespace-nowrap`} title={tituloIva(item)}>
+                    <Seta /><span className={`font-semibold ${corTributo(item.pis_cofins_pagar, item.cbs_pagar)}`}>{fmt2(item.cbs_pagar)}</span>
+                  </td>
+                  {/* Margem: hoje → 2027 → nova */}
+                  <td className={`${td} text-right border-l`}><MargemCell value={item.margem_hoje} /></td>
+                  <td className={`${td} text-right whitespace-nowrap`}><Seta /><MargemCell value={item.margem_2027} base={item.margem_hoje} forte /></td>
+                  {ajustador && celulaMargemNova(principal)}
+                  {/* Preço: atual → sugerido → novo */}
+                  <td className={`${td} text-right whitespace-nowrap border-l`}>
                     {linhas.length > 1 && <span className="mr-0.5 font-mono text-[10px] text-muted-foreground">L{filialAtual}</span>}
                     {botaoPreco(principal)}
                   </td>
-                  <td className={`${td} text-right border-l`}><MargemCell value={item.margem_hoje} /></td>
-                  <td className={`${td} text-right font-mono text-muted-foreground`}>{fmt2(item.pis_cofins_pagar)}</td>
-                  <td className={`${td} text-right font-mono border-l whitespace-pre-line`} title={tituloIva(item)}>
-                    {fmt2(item.cbs_pagar)}
+                  <td className={`${td} text-right font-mono font-semibold whitespace-nowrap`}>
+                    {item.preco_sugerido != null ? <><Seta />{fmt2(item.preco_sugerido)}</> : '—'}
                   </td>
-                  <td className={`${td} text-right`}><MargemCell value={item.margem_2027} base={item.margem_hoje} /></td>
-                  <td className={`${td} text-right font-mono font-semibold border-l`}>{item.preco_sugerido != null ? fmt2(item.preco_sugerido) : '—'}</td>
-                  <td className={`${td} text-right font-mono ${(item.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (item.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
+                  {ajustador && celulaPrecoNovo(principal)}
+                  <td className={`${td} text-right font-mono border-l ${(item.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (item.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
                     {item.variacao_perc != null ? `${item.variacao_perc > 0 ? '+' : ''}${fmtPct(item.variacao_perc)}` : '—'}
                   </td>
-                  {ajustador && celulasAjuste(principal)}
+                  {ajustador && celulaAjuste(principal)}
                   <td className={`${td} text-right font-mono border-l ${item.impacto_mensal < -0.005 ? 'text-red-600' : item.impacto_mensal > 0.005 ? 'text-green-700' : ''}`}>
                     {fmt2(item.impacto_mensal)}
                   </td>
@@ -1041,19 +1101,29 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                         {diferente && <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 text-[9px] font-semibold text-amber-800" title="Preço diferente da loja da tela">preço diferente</span>}
                       </td>
                       <td className={`${td} text-right font-mono`}>{f.venda_30d != null ? fmt2(f.venda_30d) : '—'}</td>
+                      <td className={`${td} text-right font-mono border-l`}>{f.pis_cofins_pagar != null ? fmt2(f.pis_cofins_pagar) : '—'}</td>
+                      <td className={`${td} text-right font-mono whitespace-nowrap`}>
+                        {f.cbs_pagar != null
+                          ? <><Seta /><span className={`font-semibold ${corTributo(f.pis_cofins_pagar, f.cbs_pagar)}`}>{fmt2(f.cbs_pagar)}</span></>
+                          : '—'}
+                      </td>
+                      <td className={`${td} text-right border-l`}>{f.margem_hoje != null ? <MargemCell value={f.margem_hoje} /> : '—'}</td>
                       <td className={`${td} text-right whitespace-nowrap`}>
+                        {f.margem_2027 != null ? <><Seta /><MargemCell value={f.margem_2027} base={f.margem_hoje} forte /></> : '—'}
+                      </td>
+                      {ajustador && celulaMargemNova(l)}
+                      <td className={`${td} text-right whitespace-nowrap border-l`}>
                         <span className="mr-0.5 font-mono text-[10px]">L{l.filial}</span>
                         {botaoPreco(l)}
                       </td>
-                      <td className={`${td} text-right border-l`}>{f.margem_hoje != null ? <MargemCell value={f.margem_hoje} /> : '—'}</td>
-                      <td className={`${td} text-right font-mono`}>{f.pis_cofins_pagar != null ? fmt2(f.pis_cofins_pagar) : '—'}</td>
-                      <td className={`${td} text-right font-mono border-l`}>{f.cbs_pagar != null ? fmt2(f.cbs_pagar) : '—'}</td>
-                      <td className={`${td} text-right`}>{f.margem_2027 != null ? <MargemCell value={f.margem_2027} base={f.margem_hoje} /> : '—'}</td>
-                      <td className={`${td} text-right font-mono font-semibold text-foreground border-l`}>{f.preco_sugerido != null ? fmt2(f.preco_sugerido) : '—'}</td>
-                      <td className={`${td} text-right font-mono ${(f.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (f.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
+                      <td className={`${td} text-right font-mono font-semibold text-foreground whitespace-nowrap`}>
+                        {f.preco_sugerido != null ? <><Seta />{fmt2(f.preco_sugerido)}</> : '—'}
+                      </td>
+                      {ajustador && celulaPrecoNovo(l)}
+                      <td className={`${td} text-right font-mono border-l ${(f.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (f.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
                         {f.variacao_perc != null ? `${f.variacao_perc > 0 ? '+' : ''}${fmtPct(f.variacao_perc)}` : '—'}
                       </td>
-                      {ajustador && celulasAjuste(l)}
+                      {ajustador && celulaAjuste(l)}
                       <td className={`${td} text-right font-mono border-l ${(f.impacto_mensal ?? 0) < -0.005 ? 'text-red-600' : (f.impacto_mensal ?? 0) > 0.005 ? 'text-green-700' : ''}`}>
                         {f.impacto_mensal != null ? fmt2(f.impacto_mensal) : '—'}
                       </td>
