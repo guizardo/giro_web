@@ -275,7 +275,7 @@ export interface GiroSimEnvioResultado {
   id:           number;
   id_dadospro?: number;
   cod_filial?:  number;
-  status:       'enviado' | 'alterado' | 'pendente' | 'nao_encontrado' | 'sem_alteracao' | 'erro';
+  status:       'enviado' | 'alterado' | 'pendente' | 'preco_diferente' | 'nao_encontrado' | 'sem_alteracao' | 'erro';
   mensagem:     string;
   filiais:      { filial: number; status: string; digito?: number; preco_pendente?: number; preco_anterior?: number }[];
 }
@@ -283,8 +283,12 @@ export interface GiroSimEnvioResultado {
 export interface GiroSimEnvioResponse {
   ok:          boolean;
   erro?:       string;
+  codigo?:     'destino_mudou' | string;  // destino_mudou: CONFIG trocou fila/direto depois da tela carregar
   destino?:    'fila' | 'direto';
   enviados?:   number;
+  digito?:     number;   // DIGITO da lista de atualização (repassado nos lotes seguintes)
+  ultimo_id?:  number;   // envio em lotes (limite/apos_id): último rascunho deste lote
+  restantes?:  number;   // rascunhos que ainda faltam depois de ultimo_id
   resultados?: GiroSimEnvioResultado[];
 }
 
@@ -319,6 +323,7 @@ export interface GiroSimuladorCBSTotais {
   // Ajustador de preço (MVC com GIRO_SIM_PRECO)
   ajuste_marcados?:          number;
   ajuste_marcados_lojas?:    number;           // rascunhos de todas as lojas
+  ajuste_marcados_outras?:   number;           // produtos marcados só em outras lojas (sem marcação nesta)
   filiais_ativas?:           number;
   ajuste_enviados?:          number;
   ajuste_alterados?:         number;

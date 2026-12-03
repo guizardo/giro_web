@@ -93,61 +93,123 @@ export function AjusteStatus({ item, rascunho, filialAtual, onHistorico, onRegra
 }
 
 const STATUS_LABEL: Record<GiroSimEnvioResultado['status'], [string, string]> = {
-  enviado:        ['Enviados', 'text-green-700'],
-  pendente:       ['Já pendentes na lista (não enviados)', 'text-amber-700'],
-  alterado:       ['Alterados no Retaguarda (recalcular)', 'text-red-700'],
-  sem_alteracao:  ['Já estavam no preço novo', 'text-muted-foreground'],
-  nao_encontrado: ['Não encontrados', 'text-muted-foreground'],
-  erro:           ['Erro', 'text-red-700'],
+  enviado:         ['Enviados', 'text-green-700'],
+  preco_diferente: ['Lojas com preço diferente hoje (não enviados)', 'text-amber-700'],
+  pendente:        ['Já pendentes na lista (não enviados)', 'text-amber-700'],
+  alterado:        ['Alterados no Retaguarda (recalcular)', 'text-red-700'],
+  sem_alteracao:   ['Já estavam no preço novo', 'text-muted-foreground'],
+  nao_encontrado:  ['Não encontrados', 'text-muted-foreground'],
+  erro:            ['Erro', 'text-red-700'],
 };
 
-export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasLojas, nomeProduto, onClose }: {
+// Rascunhos por chamada: o MVC processa em lotes (limite/apos_id) para não passar do
+// tempo do proxy (~100 s) em envios grandes; MVC antigo ignora e manda tudo de uma vez.
+const LOTE_ENVIO = 400;
+
+class DestinoMudouError extends Error {}
+
+// Junta resultados por ID do rascunho (reenvio substitui o resultado anterior)
+function juntarResultados(antes: GiroSimEnvioResultado[] | null, novos: GiroSimEnvioResultado[]): GiroSimEnvioResultado[] {
+  const m = new Map<number, GiroSimEnvioResultado>();
+  for (const r of antes ?? []) m.set(r.id, r);
+  for (const r of novos) m.set(r.id, r);
+  return Array.from(m.values());
+}
+
+export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, alterados, destino, todasLojas, nomeProduto, onClose }: {
   filial: string;
   marcados: number;
+  marcadosOutrasLojas?: number; // produtos marcados só em outras lojas (preço por loja): não vão com a tag ligada
   alterados: number;
-  destino: 'fila' | 'direto';
-  todasLojas: boolean;        // tag "preço igual em todas as lojas" (ou CONFIG.PRECOS_FILIAIS = 0)
-                              // desligada: envia as marcações de todas as lojas, cada uma na sua loja
+  destino: 'fila' | 'direto';   // o que a tela mostrou; o MVC recusa o envio se o CONFIG mudou
+  todasLojas: boolean;          // tag "preço igual em todas as lojas" (ou CONFIG.PRECOS_FILIAIS = 0)
+                                // desligada: envia as marcações de todas as lojas, cada uma na sua loja
   nomeProduto: (idDadospro: number) => string | undefined;
   onClose: (enviou: boolean) => void;
 }) {
   const [enviando, setEnviando] = useState(false);
+  const [progresso, setProgresso] = useState<{ feitos: number; total: number } | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [resultado, setResultado] = useState<GiroSimEnvioResponse | null>(null);
+  const [destinoMudou, setDestinoMudou] = useState(false);
+  const [resultados, setResultados] = useState<GiroSimEnvioResultado[] | null>(null);
 
-  const enviar = async () => {
+  const chamar = async (corpo: Record<string, unknown>): Promise<GiroSimEnvioResponse> => {
+    const resp = await apiFetchClient<GiroSimEnvioResponse>('/api/giro/simulador-cbs/enviar', {
+      method: 'POST',
+      body: JSON.stringify({ filial: Number(filial), destino_esperado: destino, ...corpo }),
+    });
+    if (!resp.ok) {
+      if (resp.codigo === 'destino_mudou') throw new DestinoMudouError(resp.erro || 'A configuração do Retaguarda mudou');
+      throw new Error(resp.erro || 'Falha no envio');
+    }
+    return resp;
+  };
+
+  const executar = async (passo: () => Promise<void>) => {
     setEnviando(true); setErro(null);
     try {
-      const resp = await apiFetchClient<GiroSimEnvioResponse>('/api/giro/simulador-cbs/enviar', {
-        method: 'POST',
-        body: JSON.stringify({
-          filial: Number(filial),
-          todos: true,
-          ...(todasLojas ? { filiais: 'todas' } : { filiais: 'propria', todas_lojas: true }),
-        }),
-      });
-      if (!resp.ok) throw new Error(resp.erro || 'Falha no envio');
-      setResultado(resp);
+      await passo();
     } catch (e) {
+      if (e instanceof DestinoMudouError) setDestinoMudou(true);
       setErro(e instanceof Error ? e.message : String(e));
     } finally {
-      setEnviando(false);
+      setEnviando(false); setProgresso(null);
     }
   };
 
+  // Envio de todas as marcações, em lotes. Repetir é seguro: o que já foi enviado
+  // deixa de ser rascunho e não volta; o que ficou (pendente, alterado) é reavaliado.
+  const enviar = () => executar(async () => {
+    const base = todasLojas ? { filiais: 'todas' } : { filiais: 'propria', todas_lojas: true };
+    let aposId = 0, feitos = 0, digito = 0;
+    setProgresso({ feitos: 0, total: marcados });
+    for (let volta = 0; volta < 500; volta++) {
+      const resp = await chamar({ todos: true, ...base, limite: LOTE_ENVIO, apos_id: aposId, ...(digito ? { digito } : {}) });
+      const lote = resp.resultados ?? [];
+      setResultados(prev => juntarResultados(prev ?? [], lote));
+      feitos += lote.length;
+      if (resp.digito) digito = resp.digito;   // mesma lista de atualização em todos os lotes
+      setProgresso({ feitos, total: Math.max(marcados, feitos + (resp.restantes ?? 0)) });
+      if (resp.ultimo_id == null || !resp.restantes || resp.ultimo_id <= aposId) break;
+      aposId = resp.ultimo_id;
+    }
+  });
+
+  // Troca direta com lojas em preços diferentes: o operador confirma igualar todas
+  const forcarIgual = (ids: number[]) => executar(async () => {
+    let feitos = 0;
+    setProgresso({ feitos: 0, total: ids.length });
+    for (let i = 0; i < ids.length; i += LOTE_ENVIO) {
+      const resp = await chamar({ ids: ids.slice(i, i + LOTE_ENVIO), filiais: 'todas', forcar_preco_igual: true });
+      setResultados(prev => juntarResultados(prev, resp.resultados ?? []));
+      feitos += Math.min(LOTE_ENVIO, ids.length - i);
+      setProgresso({ feitos, total: ids.length });
+    }
+  });
+
+  const lista = resultados ?? [];
+  const nEnviados = lista.filter(r => r.status === 'enviado').length;
   const grupos = new Map<GiroSimEnvioResultado['status'], GiroSimEnvioResultado[]>();
-  for (const r of resultado?.resultados ?? []) grupos.set(r.status, [...(grupos.get(r.status) ?? []), r]);
+  for (const r of lista) grupos.set(r.status, [...(grupos.get(r.status) ?? []), r]);
+  const difs = grupos.get('preco_diferente') ?? [];
+  const fechar = () => { if (!enviando) onClose(!!resultados); };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !enviando && onClose(!!resultado)}>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={fechar}>
       <div className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-4 py-3 border-b">
-          <h2 className="font-semibold">{resultado ? 'Resultado do envio' : 'Enviar preços marcados'}</h2>
-          <button onClick={() => onClose(!!resultado)} disabled={enviando}><X className="h-4 w-4" /></button>
+          <h2 className="font-semibold">{resultados ? 'Resultado do envio' : 'Enviar preços marcados'}</h2>
+          <button onClick={fechar} disabled={enviando}><X className="h-4 w-4" /></button>
         </div>
 
         <div className="p-4 overflow-auto text-sm space-y-3">
-          {!resultado ? (
+          {destinoMudou ? (
+            <div className="rounded border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 space-y-1">
+              <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-4 w-4" /> Nada foi enviado{resultados ? ' neste lote' : ''}</p>
+              <p>{erro}</p>
+              <p>Recarregue a tela para ver o destino atual antes de enviar.</p>
+            </div>
+          ) : !resultados ? (
             <>
               <p>
                 <span className="font-semibold">{marcados}</span> {todasLojas ? `produto(s) marcado(s) na loja ${filial}` : 'marcação(ões) de preço nas lojas'}.{' '}
@@ -160,13 +222,20 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasL
                   {alterados} produto(s) foram alterados no Retaguarda depois da simulação e não serão enviados até serem gravados de novo.
                 </p>
               )}
+              {todasLojas && marcadosOutrasLojas > 0 && (
+                <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+                  {marcadosOutrasLojas} produto(s) têm preço marcado só em outras lojas (preço por loja) e não vão neste envio,
+                  que leva as marcações da loja {filial} para todas. Para enviá-los cada um na sua loja, desligue
+                  &quot;Preço igual em todas as lojas&quot;.
+                </p>
+              )}
               <p className="text-xs text-muted-foreground">
                 Produto que já tem preço pendente na lista de atualização (de outra origem, ex.: entrada de nota) não é enviado.
               </p>
 
               <p className="rounded border bg-muted/40 px-2 py-1.5 text-xs">
                 {todasLojas
-                  ? <><b>Preço igual em todas as lojas</b>: a troca vale para todas as lojas que têm o produto.</>
+                  ? <><b>Preço igual em todas as lojas</b>: a troca vale para todas as lojas que têm o produto.{destino === 'direto' && ' Se alguma loja estiver hoje com preço diferente, o produto volta para você confirmar antes de igualar.'}</>
                   : <><b>Preço por loja</b>: cada loja recebe o preço marcado nela (inclusive as marcadas nas linhas das outras lojas).</>}
               </p>
               {erro && <p className="text-xs text-red-700">{erro}</p>}
@@ -175,27 +244,57 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasL
             <>
               <p className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-green-600" />
-                {resultado.enviados ?? 0} produto(s) {resultado.destino === 'direto' ? 'com preço trocado' : 'enviado(s) para a lista de atualização de preço'}.
+                {nEnviados} produto(s) {destino === 'direto' ? 'com preço trocado' : 'enviado(s) para a lista de atualização de preço'}.
               </p>
-              {Array.from(grupos.entries()).filter(([st]) => st !== 'enviado').map(([st, lista]) => (
+              {erro && (
+                <p className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-800">
+                  O envio parou antes do fim: {erro}. O que já foi enviado está gravado; &quot;Enviar o restante&quot; continua de onde parou.
+                </p>
+              )}
+              {difs.length > 0 && (
+                <div className="rounded border border-amber-300 bg-amber-50 px-2 py-2 text-xs text-amber-900 space-y-1.5">
+                  <p>
+                    <b>{difs.length} produto(s)</b> estão hoje com preço diferente entre as lojas. A troca direta deixa todas as lojas
+                    no preço marcado. Confirme para igualar, ou desligue &quot;Preço igual em todas as lojas&quot; e envie por loja.
+                  </p>
+                  <button onClick={() => forcarIgual(difs.map(r => r.id))} disabled={enviando}
+                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50">
+                    {enviando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                    Igualar o preço em todas as lojas ({difs.length})
+                  </button>
+                </div>
+              )}
+              {Array.from(grupos.entries()).filter(([st]) => st !== 'enviado').map(([st, itens]) => (
                 <div key={st}>
-                  <p className={`text-xs font-semibold ${STATUS_LABEL[st][1]}`}>{STATUS_LABEL[st][0]} ({lista.length})</p>
+                  <p className={`text-xs font-semibold ${STATUS_LABEL[st]?.[1] ?? ''}`}>{STATUS_LABEL[st]?.[0] ?? st} ({itens.length})</p>
                   <ul className="mt-1 space-y-0.5 text-xs">
-                    {lista.slice(0, 50).map(r => (
+                    {itens.slice(0, 50).map(r => (
                       <li key={r.id} className="text-muted-foreground">
                         <span className="text-foreground">{(r.id_dadospro && nomeProduto(r.id_dadospro)) || `#${r.id_dadospro ?? r.id}`}</span>: {r.mensagem}
                       </li>
                     ))}
-                    {lista.length > 50 && <li className="text-muted-foreground">... e mais {lista.length - 50}</li>}
+                    {itens.length > 50 && <li className="text-muted-foreground">... e mais {itens.length - 50}</li>}
                   </ul>
                 </div>
               ))}
             </>
           )}
+          {enviando && progresso && progresso.total > LOTE_ENVIO && (
+            <div className="space-y-1">
+              <div className="h-1.5 rounded bg-muted overflow-hidden">
+                <div className="h-full bg-indigo-600 transition-all" style={{ width: `${Math.min(100, progresso.feitos * 100 / progresso.total)}%` }} />
+              </div>
+              <p className="text-[11px] text-muted-foreground">{progresso.feitos} de {progresso.total} processados...</p>
+            </div>
+          )}
         </div>
 
         <div className="flex justify-end gap-2 px-4 py-3 border-t">
-          {!resultado ? (
+          {destinoMudou ? (
+            <button onClick={() => onClose(true)} className="inline-flex items-center gap-1.5 h-9 px-4 text-sm rounded-md bg-primary text-primary-foreground">
+              <RefreshCw className="h-4 w-4" /> Recarregar a tela
+            </button>
+          ) : !resultados ? (
             <>
               <button onClick={() => onClose(false)} disabled={enviando} className="h-9 px-3 text-sm text-muted-foreground">Cancelar</button>
               <button onClick={enviar} disabled={enviando || marcados === 0}
@@ -205,7 +304,14 @@ export function EnviarPrecosModal({ filial, marcados, alterados, destino, todasL
               </button>
             </>
           ) : (
-            <button onClick={() => onClose(true)} className="h-9 px-4 text-sm rounded-md bg-primary text-primary-foreground">Fechar</button>
+            <>
+              {erro && (
+                <button onClick={enviar} disabled={enviando} className="inline-flex items-center gap-1.5 h-9 px-3 text-sm rounded-md border">
+                  {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Enviar o restante
+                </button>
+              )}
+              <button onClick={() => onClose(true)} disabled={enviando} className="h-9 px-4 text-sm rounded-md bg-primary text-primary-foreground disabled:opacity-50">Fechar</button>
+            </>
           )}
         </div>
       </div>

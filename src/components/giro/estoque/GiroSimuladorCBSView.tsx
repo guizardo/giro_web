@@ -1167,6 +1167,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         <EnviarPrecosModal
           filial={filialAtual}
           marcados={marcados}
+          marcadosOutrasLojas={t?.ajuste_marcados_outras ?? 0}
           alterados={t?.ajuste_alterados ?? 0}
           destino={t?.ajustador_destino ?? 'fila'}
           todasLojas={todasLojas}
