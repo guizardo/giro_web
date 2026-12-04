@@ -1046,6 +1046,12 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                       {item.fornecedor_simples && (
                         <span className="ml-1 rounded bg-indigo-50 border border-indigo-200 px-1 text-[9px] font-semibold text-indigo-700" title="Última compra de fornecedor do Simples: crédito de CBS/IBS reduzido">SN</span>
                       )}
+                      {item.preco_promocao != null && (
+                        <span className="ml-1 rounded bg-pink-50 border border-pink-300 px-1 text-[9px] font-semibold text-pink-700"
+                          title={`Em promoção a R$ ${fmt2(item.preco_promocao)}. O cálculo usa o preço normal (R$ ${fmt2(item.preco)}); um preço novo enviado só vale quando a promoção terminar.`}>
+                          PROMO {fmt2(item.preco_promocao)}
+                        </span>
+                      )}
                     </div>
                     </div>
                   </td>

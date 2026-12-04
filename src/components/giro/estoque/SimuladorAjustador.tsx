@@ -192,6 +192,9 @@ export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, a
   const grupos = new Map<GiroSimEnvioResultado['status'], GiroSimEnvioResultado[]>();
   for (const r of lista) grupos.set(r.status, [...(grupos.get(r.status) ?? []), r]);
   const difs = grupos.get('preco_diferente') ?? [];
+  // Enviados com promoção ativa em alguma loja (o MVC avisa na mensagem): o preço
+  // novo foi guardado como preço normal e só entra quando a promoção terminar
+  const emPromocao = lista.filter(r => r.status === 'enviado' && /promoc/i.test(r.mensagem ?? ''));
   const fechar = () => { if (!enviando) onClose(!!resultados); };
 
   return (
@@ -250,6 +253,20 @@ export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, a
                 <p className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-800">
                   O envio parou antes do fim: {erro}. O que já foi enviado está gravado; &quot;Enviar o restante&quot; continua de onde parou.
                 </p>
+              )}
+              {emPromocao.length > 0 && (
+                <div className="rounded border border-pink-300 bg-pink-50 px-2 py-2 text-xs text-pink-900 space-y-1">
+                  <p>
+                    <b>{emPromocao.length} produto(s)</b> estão em promoção: o preço novo ficou guardado como preço normal
+                    e só passa a valer quando a promoção terminar (mesma regra do Retaguarda).
+                  </p>
+                  <ul className="space-y-0.5">
+                    {emPromocao.slice(0, 20).map(r => (
+                      <li key={r.id}>{(r.id_dadospro && nomeProduto(r.id_dadospro)) || `#${r.id_dadospro ?? r.id}`}</li>
+                    ))}
+                    {emPromocao.length > 20 && <li>... e mais {emPromocao.length - 20}</li>}
+                  </ul>
+                </div>
               )}
               {difs.length > 0 && (
                 <div className="rounded border border-amber-300 bg-amber-50 px-2 py-2 text-xs text-amber-900 space-y-1.5">

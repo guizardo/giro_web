@@ -244,6 +244,7 @@ export interface GiroSimPrecoFilial {
   preco:       number;
   custo:       number;
   preco_esp:   number;
+  preco_promocao?:   number | null;  // promoção ativa nesta loja
   venda_30d?:        number;
   margem_hoje?:      number;
   margem_2027?:      number;
@@ -277,7 +278,8 @@ export interface GiroSimEnvioResultado {
   cod_filial?:  number;
   status:       'enviado' | 'alterado' | 'pendente' | 'preco_diferente' | 'nao_encontrado' | 'sem_alteracao' | 'erro';
   mensagem:     string;
-  filiais:      { filial: number; status: string; digito?: number; preco_pendente?: number; preco_anterior?: number }[];
+  filiais:      { filial: number; status: string; digito?: number; preco_pendente?: number; preco_anterior?: number;
+                  em_promocao?: boolean; preco_promocao?: number; aviso?: string }[];
 }
 
 export interface GiroSimEnvioResponse {
@@ -347,7 +349,10 @@ export interface GiroSimuladorCBSItem {
   grupo:                string;
   curva:                string;
   venda_30d:            number;
-  preco:                number;
+  preco:                number;   // preço normal (com promoção ativa, o guardado em PRECO_GUARDA_PROMO)
+  // Preço promocional em vigor (promoção ativa no Retaguarda) ou null. O cálculo
+  // usa sempre o preço normal; o preço novo enviado só vale depois da promoção.
+  preco_promocao?:      number | null;
   custo:                number;
   cclasstrib:           string;
   cst_ibs_cbs:          string;
