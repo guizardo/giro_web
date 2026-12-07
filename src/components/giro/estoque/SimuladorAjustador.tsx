@@ -95,7 +95,7 @@ export function AjusteStatus({ item, rascunho, filialAtual, onHistorico, onRegra
 const STATUS_LABEL: Record<GiroSimEnvioResultado['status'], [string, string]> = {
   enviado:         ['Enviados', 'text-green-700'],
   preco_diferente: ['Lojas com preço diferente hoje (não enviados)', 'text-amber-700'],
-  pendente:        ['Já pendentes na lista (não enviados)', 'text-amber-700'],
+  pendente:        ['Já pendentes na lista (troca direta não feita)', 'text-amber-700'],
   alterado:        ['Alterados no Retaguarda (recalcular)', 'text-red-700'],
   sem_alteracao:   ['Já estavam no preço novo', 'text-muted-foreground'],
   nao_encontrado:  ['Não encontrados', 'text-muted-foreground'],
@@ -233,7 +233,9 @@ export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, a
                 </p>
               )}
               <p className="text-xs text-muted-foreground">
-                Produto que já tem preço pendente na lista de atualização (de outra origem, ex.: entrada de nota) não é enviado.
+                {destino === 'direto'
+                  ? 'Produto que já tem preço pendente na lista de atualização (ex.: entrada de nota) não é trocado, para a lista não sobrescrever o preço novo.'
+                  : 'Produto que já tem preço pendente na lista de atualização (ex.: entrada de nota) entra de novo no fim da lista: o Retaguarda processa na ordem e o último que entrou é o que vale.'}
               </p>
 
               <p className="rounded border bg-muted/40 px-2 py-1.5 text-xs">
