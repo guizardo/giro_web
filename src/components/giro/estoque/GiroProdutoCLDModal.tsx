@@ -205,14 +205,14 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
     { label: 'Valor da nota (custo)', hoje: fmt(cld.custo), futuro: fmt(s.custo), alvo: temAlvo ? fmt(s.custo) : '', tipo: 'base' },
 
     { label: 'Alíquota de saída', hoje: composicaoIcms, futuro: composicaoIcms, alvo: '', tipo: 'info' },
-    ...(temFcp ? [
-      { label: `ICMS na venda (${pct(icmsEf)})`, hoje: fmt(cld.impostos_debitos.icms),
-        futuro: fmt(separa(icmsDeb27).icms), alvo: fmt(separa(icmsDebA).icms), tipo: 'icms' } as LinhaComp,
-      { label: `FCP na venda (${pct(fcpEf)})`, hoje: fmt(cld.impostos_debitos.fcp ?? 0),
-        futuro: fmt(separa(icmsDeb27).fcp), alvo: fmt(separa(icmsDebA).fcp), tipo: 'icms' } as LinhaComp,
-    ] : [
-      { label: `ICMS na venda (${pct(icmsEf)})`, hoje: fmt(icmsDebH), futuro: fmt(icmsDeb27), alvo: fmt(icmsDebA), tipo: 'icms' } as LinhaComp,
-    ]),
+    // Débito da venda numa linha só; com FCP, o total e embaixo "ICMS x · FCP y" (como o federal)
+    temFcp
+      ? { label: `Débito ICMS + FCP na venda (${pct(icmsEf + fcpEf)})`,
+          hoje: `${fmt(icmsDebH)} (ICMS ${fmt(cld.impostos_debitos.icms)} · FCP ${fmt(cld.impostos_debitos.fcp ?? 0)})`,
+          futuro: icmsDeb27 != null ? `${fmt(icmsDeb27)} (ICMS ${fmt(separa(icmsDeb27).icms)} · FCP ${fmt(separa(icmsDeb27).fcp)})` : '—',
+          alvo: icmsDebA != null ? `${fmt(icmsDebA)} (ICMS ${fmt(separa(icmsDebA).icms)} · FCP ${fmt(separa(icmsDebA).fcp)})` : '—',
+          tipo: 'icms' }
+      : { label: `Débito ICMS na venda (${pct(icmsEf)})`, hoje: fmt(icmsDebH), futuro: fmt(icmsDeb27), alvo: fmt(icmsDebA), tipo: 'icms' },
     { label: 'Crédito de ICMS (nota)', hoje: neg(icmsCredH), futuro: neg(icmsCred27), alvo: neg(icmsCred27), tipo: 'icms' },
     { label: 'ICMS a pagar', hoje: fmt(icmsPagH), futuro: fmt(icmsPag27), alvo: fmt(icmsPagA), tipo: 'icms', destaque: true },
 
