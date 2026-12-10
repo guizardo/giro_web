@@ -134,9 +134,14 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
   const fcpNom    = a.fcp ?? 0;
   const fcpEf     = a.fcp_efetivo ?? fcpNom * baseIcms / 100;
   const temFcp    = fcpNom > 0.00001;
-  // "27,00% (ICMS 25,00% + FCP 2,00% · base 100%)"; base reduzida: "7,00% (ICMS 17,00% · base 41,176%)"
-  const composicaoIcms = `${pct(icmsEf + fcpEf)} (ICMS ${pct(icmsNom)}${temFcp ? ` + FCP ${pct(fcpNom)}` : ''}`
-    + ` · base ${baseIcms.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 3 })}%)`;
+  // Uma linha só (sem " (" para não quebrar em duas): "17,00% + FCP 2,00% = 19,00%";
+  // base reduzida: "17,00% × 41,176% = 7,00%"; sem FCP e base cheia: "17,00%"
+  const reduzida  = Math.abs(baseIcms - 100) >= 0.0005;
+  const pctBaseTxt = `${baseIcms.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 3 })}%`;
+  const nominal   = temFcp ? `${pct(icmsNom)} + FCP ${pct(fcpNom)}` : pct(icmsNom);
+  const composicaoIcms = reduzida
+    ? `${temFcp ? `(${nominal})` : nominal} × ${pctBaseTxt} = ${pct(icmsEf + fcpEf)}`
+    : temFcp ? `${nominal} = ${pct(icmsEf + fcpEf)}` : nominal;
   // Separa ICMS e FCP de um débito somado, na proporção das alíquotas efetivas (FCP arredondado no centavo)
   const separa = (tot: number | null) => {
     if (tot == null) return { icms: null as number | null, fcp: null as number | null };
