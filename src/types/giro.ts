@@ -210,6 +210,13 @@ export type GiroBeneficioCBS = 'perdeu' | 'ganhou' | 'sem_mudanca';
 // base_icms (padrão): CBS/IBS integram a base do ICMS; fora_icms: base do ICMS = preço − CBS − IBS
 export type GiroCenarioICMS = 'base_icms' | 'fora_icms';
 
+export interface GiroAliquotasBase {
+  aliquota_cbs:     number;
+  aliquota_ibs_uf:  number;
+  aliquota_ibs_mun: number;
+  origem:           'banco' | 'padrao';
+}
+
 export interface GiroSimuladorCBSParametros {
   aliquota_cbs:      number;
   aliquota_ibs_uf?:  number;
@@ -330,6 +337,7 @@ export interface GiroSimuladorCBSTotais {
   ajuste_enviados?:          number;
   ajuste_alterados?:         number;
   ajustador_tabela_ok?:      boolean;
+  aliquotas_base?:           GiroAliquotasBase; // padrão de 2027: SP_RTC_BASE_ALIQUOTAS do banco ou 10,4/0,05/0,05
   ajustador_precos_filiais?: number;           // CONFIG.PRECOS_FILIAIS: 0 = mesmo preço em todas
   ajustador_destino?:        'fila' | 'direto'; // CONFIG.TIPO_FORMACAO(_PROD)
   // Só quando a filial é do Simples puro: alíquotas efetivas do DAS usadas (%)

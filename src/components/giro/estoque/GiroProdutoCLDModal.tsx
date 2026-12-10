@@ -14,7 +14,7 @@ export interface ParamRTC {
   ibsMun:      number;
   cenario:     CenarioICMS;
 }
-const PARAM_RTC_PADRAO: ParamRTC = { aliquotaCbs: 11.3, ibsUf: 0.05, ibsMun: 0.05, cenario: 'base_icms' };
+const PARAM_RTC_PADRAO: ParamRTC = { aliquotaCbs: 10.4, ibsUf: 0.05, ibsMun: 0.05, cenario: 'base_icms' };
 const perc4 = (v: number) => Math.round(v * 10000) / 10000;
 const igual2 = (x: number | null | undefined, y: number) => x == null || Math.abs(x - y) < 0.005;
 

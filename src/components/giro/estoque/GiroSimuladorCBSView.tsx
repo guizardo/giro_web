@@ -71,7 +71,7 @@ const chaveLinha = (l: { id_dadospro: number; cod_filial: number }) => `${l.id_d
 
 const PAGE_SIZE = 1000; // cada página recalcula a filial no backend: páginas grandes = menos recálculos
 const PARAM_PADRAO: Parametros = {
-  aliquota: '11,3', ibsUf: '0,05', ibsMun: '0,05', cenario: 'base_icms',
+  aliquota: '10,4', ibsUf: '0,05', ibsMun: '0,05', cenario: 'base_icms',
   credSimples: '1,0', margemAlvo: '', aliqDas: '', partilha: '15,5',
 };
 const CENARIO_LABEL: Record<GiroCenarioICMS, string> = {
@@ -194,6 +194,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   // Parâmetros: edição local, só valem ao clicar em "Recalcular"
   const [paramEdit, setParamEdit] = useState<Parametros>(PARAM_PADRAO);
   const [param, setParam]         = useState<Parametros>(PARAM_PADRAO);
+  // padrão das alíquotas: começa em 10,4/0,05/0,05 e troca pelo do banco
+  // (SP_RTC_BASE_ALIQUOTAS) na primeira resposta do MVC
+  const [padrao, setPadrao]       = useState<Parametros>(PARAM_PADRAO);
 
   const buscaInputRef = useRef<HTMLInputElement>(null);
   const [busca, setBusca]   = useState('');
@@ -300,6 +303,20 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   // Lista recarregada: o que estava gravado localmente já veio do banco
   useEffect(() => { setRascLocal({}); setEdits({}); setExpandido(null); setLojasAbertas({}); }, [resetKey]);
 
+  // Alíquotas base do banco: viram o padrão e, se o usuário ainda não mexeu
+  // nas alíquotas, entram nos parâmetros (recalcula só se forem diferentes)
+  const aliqBase = totais?.aliquotas_base;
+  useEffect(() => {
+    if (!aliqBase) return;
+    const pct = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
+    const novo = { aliquota: pct(aliqBase.aliquota_cbs), ibsUf: pct(aliqBase.aliquota_ibs_uf), ibsMun: pct(aliqBase.aliquota_ibs_mun) };
+    if (novo.aliquota === padrao.aliquota && novo.ibsUf === padrao.ibsUf && novo.ibsMun === padrao.ibsMun) return;
+    const ehPadrao = (p: Parametros) => p.aliquota === padrao.aliquota && p.ibsUf === padrao.ibsUf && p.ibsMun === padrao.ibsMun;
+    setPadrao(p => ({ ...p, ...novo }));
+    setParamEdit(p => (ehPadrao(p) ? { ...p, ...novo } : p));
+    setParam(p => (ehPadrao(p) ? { ...p, ...novo } : p));
+  }, [aliqBase?.aliquota_cbs, aliqBase?.aliquota_ibs_uf, aliqBase?.aliquota_ibs_mun]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const regimeSimples = !!totais?.regime_simples;
   const tabelaOk = !!totais?.ajustador_tabela_ok;
   // Liberado junto com o simulador; só aparece com o MVC que tem o ajustador
@@ -384,7 +401,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
             body: JSON.stringify({
               filial:           loja,
               cenario:          param.cenario,
-              aliquota_cbs:     num(param.aliquota, 11.3),
+              aliquota_cbs:     num(param.aliquota, 10.4),
               aliquota_ibs_uf:  num(param.ibsUf, 0.05),
               aliquota_ibs_mun: num(param.ibsMun, 0.05),
               margem_alvo:      toNum(param.margemAlvo) ? num(param.margemAlvo, 0) : null,
@@ -659,8 +676,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
           Recalcular
         </button>
-        {JSON.stringify(paramEdit) !== JSON.stringify(PARAM_PADRAO) && (
-          <button onClick={() => { setParamEdit(PARAM_PADRAO); setParam(PARAM_PADRAO); }} className="h-9 px-2 text-xs text-muted-foreground hover:text-foreground">
+        {JSON.stringify(paramEdit) !== JSON.stringify(padrao) && (
+          <button onClick={() => { setParamEdit(padrao); setParam(padrao); }} className="h-9 px-2 text-xs text-muted-foreground hover:text-foreground">
             Restaurar padrão
           </button>
         )}
@@ -1147,7 +1164,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                         rascunho={rascunhoDe(principal)}
                         simPath={simPathFilial}
                         credSimples={param.credSimples}
-                        paramRtc={{ aliquotaCbs: num(param.aliquota, 11.3), ibsUf: num(param.ibsUf, 0.05), ibsMun: num(param.ibsMun, 0.05), cenario: param.cenario }}
+                        paramRtc={{ aliquotaCbs: num(param.aliquota, 10.4), ibsUf: num(param.ibsUf, 0.05), ibsMun: num(param.ibsMun, 0.05), cenario: param.cenario }}
                         onTrocarLoja={(f) => setExpandido({ id: item.id_dadospro, filial: f })}
                         onFechar={() => setExpandido(null)}
                       />

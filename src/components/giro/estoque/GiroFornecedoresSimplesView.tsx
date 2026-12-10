@@ -20,7 +20,7 @@ interface Props { filialAtual: string }
 interface Parametros { meses: string; credSimples: string; aliquota: string }
 
 const PAGE_SIZE = 500;
-const PARAM_PADRAO: Parametros = { meses: '12', credSimples: '1,0', aliquota: '11,3' };
+const PARAM_PADRAO: Parametros = { meses: '12', credSimples: '1,0', aliquota: '10,4' };
 
 const fmt2 = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtData = (iso: string) => (iso ? iso.split('-').reverse().join('/') : '—');
