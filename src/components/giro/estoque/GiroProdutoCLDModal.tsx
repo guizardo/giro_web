@@ -126,6 +126,25 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
   // Custo fixo + comissão (% sobre o preço)
   const pFixo = ((a.custo_fixo ?? 0) + (a.comissao ?? 0)) / 100;
 
+  // Composição da alíquota de saída: ICMS cheio × base (% reduzida) = efetivo; FCP na mesma base.
+  // MVC antigo (sem icms_nominal/base_icms): só o efetivo, base tratada como 100%.
+  const baseIcms  = a.base_icms ?? 100;
+  const icmsNom   = a.icms_nominal ?? a.icms;
+  const icmsEf    = a.icms;
+  const fcpNom    = a.fcp ?? 0;
+  const fcpEf     = a.fcp_efetivo ?? fcpNom * baseIcms / 100;
+  const temFcp    = fcpNom > 0.00001;
+  // "27,00% (ICMS 25,00% + FCP 2,00% · base 100%)"; base reduzida: "7,00% (ICMS 17,00% · base 41,176%)"
+  const composicaoIcms = `${pct(icmsEf + fcpEf)} (ICMS ${pct(icmsNom)}${temFcp ? ` + FCP ${pct(fcpNom)}` : ''}`
+    + ` · base ${baseIcms.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 3 })}%)`;
+  // Separa ICMS e FCP de um débito somado, na proporção das alíquotas efetivas (FCP arredondado no centavo)
+  const separa = (tot: number | null) => {
+    if (tot == null) return { icms: null as number | null, fcp: null as number | null };
+    const soma = icmsEf + fcpEf;
+    const fcp = temFcp && soma > 0 ? Math.round(tot * fcpEf / soma * 100) / 100 : 0;
+    return { icms: tot - fcp, fcp };
+  };
+
   // ICMS: hoje do CLD; 2027 do simulador (crédito = débito − a pagar)
   const icmsDebH  = cld.impostos_debitos.icms + (cld.impostos_debitos.fcp ?? 0);
   const icmsCredH = cld.impostos_creditos.icms;
@@ -180,7 +199,15 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
 
     { label: 'Valor da nota (custo)', hoje: fmt(cld.custo), futuro: fmt(s.custo), alvo: temAlvo ? fmt(s.custo) : '', tipo: 'base' },
 
-    { label: `ICMS + FCP na venda (${pct(a.icms + (a.fcp ?? 0))})`, hoje: fmt(icmsDebH), futuro: fmt(icmsDeb27), alvo: fmt(icmsDebA), tipo: 'icms' },
+    { label: 'Alíquota de saída', hoje: composicaoIcms, futuro: composicaoIcms, alvo: '', tipo: 'info' },
+    ...(temFcp ? [
+      { label: `ICMS na venda (${pct(icmsEf)})`, hoje: fmt(cld.impostos_debitos.icms),
+        futuro: fmt(separa(icmsDeb27).icms), alvo: fmt(separa(icmsDebA).icms), tipo: 'icms' } as LinhaComp,
+      { label: `FCP na venda (${pct(fcpEf)})`, hoje: fmt(cld.impostos_debitos.fcp ?? 0),
+        futuro: fmt(separa(icmsDeb27).fcp), alvo: fmt(separa(icmsDebA).fcp), tipo: 'icms' } as LinhaComp,
+    ] : [
+      { label: `ICMS na venda (${pct(icmsEf)})`, hoje: fmt(icmsDebH), futuro: fmt(icmsDeb27), alvo: fmt(icmsDebA), tipo: 'icms' } as LinhaComp,
+    ]),
     { label: 'Crédito de ICMS (nota)', hoje: neg(icmsCredH), futuro: neg(icmsCred27), alvo: neg(icmsCred27), tipo: 'icms' },
     { label: 'ICMS a pagar', hoje: fmt(icmsPagH), futuro: fmt(icmsPag27), alvo: fmt(icmsPagA), tipo: 'icms', destaque: true },
 
@@ -390,10 +417,16 @@ export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, credSi
   const blocos = (
     <div className={`grid gap-3 ${linha ? 'grid-cols-3' : 'grid-cols-2 lg:grid-cols-3'}`}>
       <Bloco titulo="Alíquotas e Custos" linhas={[
-        ['ICMS',       fmt2(cld.aliquotas_custos.icms)],
+        ...(cld.aliquotas_custos.icms_nominal != null ? [
+          ['ICMS (alíquota cheia)', fmt2(cld.aliquotas_custos.icms_nominal)] as [string, string],
+          ['Base de cálculo (%)',   fmt2(cld.aliquotas_custos.base_icms ?? 100)] as [string, string],
+        ] : []),
+        ['ICMS efetivo', fmt2(cld.aliquotas_custos.icms)],
+        ['FCP',          fmt2(cld.aliquotas_custos.fcp)],
+        ...(cld.aliquotas_custos.fcp_efetivo != null && Math.abs(cld.aliquotas_custos.fcp_efetivo - cld.aliquotas_custos.fcp) >= 0.005
+          ? [['FCP efetivo', fmt2(cld.aliquotas_custos.fcp_efetivo)] as [string, string]] : []),
         ['PIS',        fmt2(cld.aliquotas_custos.pis)],
         ['COFINS',     fmt2(cld.aliquotas_custos.cofins)],
-        ['FCP',        fmt2(cld.aliquotas_custos.fcp)],
         ['Custo Fixo', fmt2(cld.aliquotas_custos.custo_fixo)],
         ['Comissão',   fmt2(cld.aliquotas_custos.comissao)],
       ]} />

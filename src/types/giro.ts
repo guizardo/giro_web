@@ -155,6 +155,13 @@ export interface GiroProdutoCLDAliquotas {
   pis:        number;
   cofins:     number;
   fcp:        number;
+  // Composição do ICMS da venda (MVC novo): alíquota cheia × base (% reduzida) = icms;
+  // FCP na mesma base = fcp_efetivo
+  icms_nominal?:   number;
+  base_icms?:      number;
+  fcp_efetivo?:    number;
+  aliquota_desc?:  string;
+  sit_tributaria?: string;
   custo_fixo: number;
   comissao:   number;
   cst_pis:    string;
