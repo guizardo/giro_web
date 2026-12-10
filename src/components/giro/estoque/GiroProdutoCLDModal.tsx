@@ -75,6 +75,7 @@ interface LinhaComp {
   alvo:        string;
   tipo:        TipoLinha;
   destaque?:   boolean;   // subtotal (= ...)
+  dica?:       string;    // tooltip do rótulo
   alerta?:     boolean;
   alertaAlvo?: boolean;
 }
@@ -134,14 +135,10 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
   const fcpNom    = a.fcp ?? 0;
   const fcpEf     = a.fcp_efetivo ?? fcpNom * baseIcms / 100;
   const temFcp    = fcpNom > 0.00001;
-  // Uma linha só (sem " (" para não quebrar em duas): "17,00% + FCP 2,00% = 19,00%";
-  // base reduzida: "17,00% × 41,176% = 7,00%"; sem FCP e base cheia: "17,00%"
+  // Composição só na dica (passar o mouse no rótulo), para a tabela caber no card
   const reduzida  = Math.abs(baseIcms - 100) >= 0.0005;
   const pctBaseTxt = `${baseIcms.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 3 })}%`;
-  const nominal   = temFcp ? `${pct(icmsNom)} + FCP ${pct(fcpNom)}` : pct(icmsNom);
-  const composicaoIcms = reduzida
-    ? `${temFcp ? `(${nominal})` : nominal} × ${pctBaseTxt} = ${pct(icmsEf + fcpEf)}`
-    : temFcp ? `${nominal} = ${pct(icmsEf + fcpEf)}` : nominal;
+  const composicaoIcms = `ICMS ${pct(icmsNom)}${temFcp ? ` + FCP ${pct(fcpNom)}` : ''}${reduzida ? ` × base ${pctBaseTxt}` : ''} = ${pct(icmsEf + fcpEf)}`;
   // Separa ICMS e FCP de um débito somado, na proporção das alíquotas efetivas (FCP arredondado no centavo)
   const separa = (tot: number | null) => {
     if (tot == null) return { icms: null as number | null, fcp: null as number | null };
@@ -204,33 +201,26 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
 
     { label: 'Valor da nota (custo)', hoje: fmt(cld.custo), futuro: fmt(s.custo), alvo: temAlvo ? fmt(s.custo) : '', tipo: 'base' },
 
-    { label: 'Alíquota de saída', hoje: composicaoIcms, futuro: composicaoIcms, alvo: '', tipo: 'info' },
-    // Débito da venda numa linha só; com FCP, o total e embaixo "ICMS x · FCP y" (como o federal)
-    temFcp
-      ? { label: `Débito ICMS + FCP na venda (${pct(icmsEf + fcpEf)})`,
-          hoje: `${fmt(icmsDebH)} (ICMS ${fmt(cld.impostos_debitos.icms)} · FCP ${fmt(cld.impostos_debitos.fcp ?? 0)})`,
-          futuro: icmsDeb27 != null ? `${fmt(icmsDeb27)} (ICMS ${fmt(separa(icmsDeb27).icms)} · FCP ${fmt(separa(icmsDeb27).fcp)})` : '—',
-          alvo: icmsDebA != null ? `${fmt(icmsDebA)} (ICMS ${fmt(separa(icmsDebA).icms)} · FCP ${fmt(separa(icmsDebA).fcp)})` : '—',
-          tipo: 'icms' }
-      : { label: `Débito ICMS na venda (${pct(icmsEf)})`, hoje: fmt(icmsDebH), futuro: fmt(icmsDeb27), alvo: fmt(icmsDebA), tipo: 'icms' },
+    // Débito da venda numa linha só; composição e separação ICMS/FCP na dica do rótulo
+    { label: temFcp ? `Débito ICMS + FCP na venda (${pct(icmsEf + fcpEf)})` : `Débito ICMS na venda (${pct(icmsEf)})`,
+      hoje: fmt(icmsDebH), futuro: fmt(icmsDeb27), alvo: fmt(icmsDebA), tipo: 'icms',
+      dica: temFcp && icmsDeb27 != null
+        ? `${composicaoIcms}\nHoje: ICMS ${fmt(cld.impostos_debitos.icms)} · FCP ${fmt(cld.impostos_debitos.fcp ?? 0)}\n2027: ICMS ${fmt(separa(icmsDeb27).icms)} · FCP ${fmt(separa(icmsDeb27).fcp)}`
+        : composicaoIcms },
     { label: 'Crédito de ICMS (nota)', hoje: neg(icmsCredH), futuro: neg(icmsCred27), alvo: neg(icmsCred27), tipo: 'icms' },
     { label: 'ICMS a pagar', hoje: fmt(icmsPagH), futuro: fmt(icmsPag27), alvo: fmt(icmsPagA), tipo: 'icms', destaque: true },
 
     ...(s.base_iva != null ? [
       { label: 'Base CBS/IBS', hoje: '—', futuro: fmt(s.base_iva), alvo: fmt(notaA ? notaA.base : esc(s.base_iva)), tipo: 'fed' } as LinhaComp,
     ] : []),
-    { label: 'Débito federal na venda',
-      hoje: fmt(fedDebH),
-      futuro: s.cbs_valor != null ? `${fmt(s.cbs_debito)} (CBS ${fmt(s.cbs_valor)} · IBS ${fmt(s.ibs_valor ?? 0)})` : fmt(s.cbs_debito),
-      alvo: s.cbs_valor != null ? `${fmt(fedDebA)} (CBS ${fmt(notaA ? notaA.cbs : esc(s.cbs_valor))} · IBS ${fmt(notaA ? notaA.ibs : esc(s.ibs_valor ?? 0))})` : fmt(fedDebA),
-      tipo: 'fed' },
-    { label: 'Crédito federal (última NF)', hoje: neg(fedCredH),
+    { label: 'Débito federal na venda', hoje: fmt(fedDebH), futuro: fmt(s.cbs_debito), alvo: fmt(fedDebA), tipo: 'fed',
+      dica: s.cbs_valor != null ? `2027: CBS ${fmt(s.cbs_valor)} · IBS ${fmt(s.ibs_valor ?? 0)}` : undefined },
+    { label: 'Crédito federal (última NF)', hoje: neg(fedCredH), futuro: neg(s.cbs_credito), alvo: neg(s.cbs_credito), tipo: 'fed',
       // Fornecedor do Simples: crédito limitado ao que ele recolhe no DAS (LC 214/2025,
       // art. 47, § 9º, II), estimado em "Crédito fornec. Simples (%)" × valor da nota
-      futuro: s.fornecedor_simples
-        ? `${neg(s.cbs_credito)} (fornec. Simples: ${credSimples ?? '1,0'}% × ${fmt(s.custo)})`
-        : s.credito_cbs != null ? `${neg(s.cbs_credito)} (CBS ${fmt(s.credito_cbs)} · IBS ${fmt(s.credito_ibs ?? 0)})` : neg(s.cbs_credito),
-      alvo: neg(s.cbs_credito), tipo: 'fed' },
+      dica: s.fornecedor_simples
+        ? `Fornecedor do Simples: ${credSimples ?? '1,0'}% × ${fmt(s.custo)}`
+        : s.credito_cbs != null ? `2027: CBS ${fmt(s.credito_cbs)} · IBS ${fmt(s.credito_ibs ?? 0)}` : undefined },
     { label: 'Federal a pagar', hoje: fmt(fedPagH), futuro: fmt(s.cbs_pagar), alvo: fmt(fedPagA), tipo: 'fed', destaque: true },
 
     ...(pFixo > 0 ? [
@@ -298,7 +288,7 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
             const forte = l.destaque || l.tipo === 'total';
             return (
               <tr key={l.label} className={COR_LINHA[l.tipo]}>
-                <td className={`py-1 pl-1 ${borda} ${COR_ROTULO[l.tipo]} ${forte ? 'font-semibold' : ''} ${l.tipo === 'info' ? 'text-[11px]' : ''} whitespace-nowrap`}>{l.label}</td>
+                <td title={l.dica} className={`py-1 pl-1 ${borda} ${COR_ROTULO[l.tipo]}${l.dica ? ' cursor-help underline decoration-dotted underline-offset-2' : ''} ${forte ? 'font-semibold' : ''} ${l.tipo === 'info' ? 'text-[11px]' : ''} whitespace-nowrap`}>{l.label}</td>
                 <td className={`py-1 text-center font-mono text-muted-foreground ${borda}`}>{sinal(l)}</td>
                 <td className={`py-1 px-1 text-right font-mono ${borda} ${forte ? 'font-semibold' : ''} ${l.tipo === 'info' ? 'text-[11px]' : ''} whitespace-nowrap`}>{valor(l.hoje)}</td>
                 <td className={`py-1 px-1 text-right font-mono ${borda} ${l.alerta ? 'text-red-600 font-semibold' : forte ? 'font-semibold' : ''} ${l.tipo === 'info' ? 'text-[11px]' : ''} whitespace-nowrap`}>{valor(l.futuro)}</td>
