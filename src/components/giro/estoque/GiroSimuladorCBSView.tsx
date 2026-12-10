@@ -6,6 +6,7 @@ import {
   GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos, GiroSimPrecoFilial,
 } from '@/types/giro';
 import { Card } from '@/components/ui/card';
+import { AvisoApiSimulador } from './AvisoApiSimulador';
 import { Input } from '@/components/ui/input';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -682,6 +683,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
           </button>
         )}
       </div>
+
+      <AvisoApiSimulador api={totais?.api} carregado={!!totais} />
 
       {regimeSimples && (
         <div className="shrink-0 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-0.5">

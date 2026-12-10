@@ -1,3 +1,5 @@
+import type { GiroApiSimulador } from '@/lib/apiSimulador';
+
 // ---------------------------------------------------------------------------
 // Estoque — Análise de Giro de Estoque
 // Fonte: CONS_GIRO_ATUAL via MVC_LOGIDOC  GET /api/giro/*
@@ -203,6 +205,7 @@ export interface GiroProdutoCLD {
 
 export interface GiroProdutoCLDResponse {
   cld:      GiroProdutoCLD;
+  api?:     GiroApiSimulador;
   StartsAt: string;
   EndsAt:   string;
 }
@@ -326,6 +329,7 @@ export interface GiroSecaoGrupos {
 }
 
 export interface GiroSimuladorCBSTotais {
+  api?:                     GiroApiSimulador;   // contrato do MVC (ausente = MVC antigo)
   regime_simples:           boolean;
   produtos:                 number;
   perdem_margem:            number;
@@ -440,6 +444,7 @@ export interface GiroSimuladorCBSResponse {
 export type GiroRegimeFornecedor = 'simples' | 'mei' | 'normal';
 
 export interface GiroFornSimplesTotais {
+  api?:                 GiroApiSimulador;
   fornecedores:         number;
   fornecedores_simples: number;
   compras_total:        number;

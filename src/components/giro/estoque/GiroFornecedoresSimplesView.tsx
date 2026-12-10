@@ -5,6 +5,7 @@ import {
   GiroFornSimplesItem, GiroFornSimplesTotais, GiroFornSimplesProdutosResponse, GiroRegimeFornecedor,
 } from '@/types/giro';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AvisoApiSimulador } from './AvisoApiSimulador';
 import { Input } from '@/components/ui/input';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -190,6 +191,8 @@ export default function GiroFornecedoresSimplesView({ filialAtual }: Props) {
           De quem a filial mais compra e quanto crédito de CBS deixa de aproveitar em 2027 · Filial {filialAtual}
         </p>
       </div>
+
+      <AvisoApiSimulador api={totais?.api} carregado={!!totais} />
 
       <div className="shrink-0 rounded-lg border bg-muted/30 p-3 flex flex-wrap items-end gap-3">
         <div className="flex flex-col gap-1">
