@@ -14,9 +14,10 @@ export const RECURSOS_CONTRATO: Record<number, string> = {
   1: 'simulador CBS/IBS 2027 e ajustador de preço',
   2: 'alíquotas base do banco (CBS 10,40% + IBS 0,10%)',
   3: 'composição do ICMS da venda (alíquota cheia, base reduzida e FCP)',
+  4: 'Saldo ST de filial não optante do ROT ST',
 };
 
-export const CONTRATO_MINIMO = 3;
+export const CONTRATO_MINIMO = 4;
 
 export interface StatusApiSimulador {
   ok:        boolean;

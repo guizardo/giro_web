@@ -330,6 +330,7 @@ export interface GiroSecaoGrupos {
 
 export interface GiroSimuladorCBSTotais {
   api?:                     GiroApiSimulador;   // contrato do MVC (ausente = MVC antigo)
+  st_nao_rot?:              boolean;            // filial não optante do ROT ST: mostra o grupo Saldo ST
   regime_simples:           boolean;
   produtos:                 number;
   perdem_margem:            number;
@@ -359,7 +360,18 @@ export interface GiroSimuladorCBSTotais {
   simples_partilha_cbs?:    number;
 }
 
+// Saldo ST (filial não optante do ROT ST): só informativo, fora de margem/sugestão/envio.
+// Efetivo = preço × efet_base/100 × efet_aliquota/100; Saldo = crédito − efetivo.
+export interface GiroSimST {
+  credito:       number | null;   // CRED_ST_VALOR / QTDE da última compra com ST (null = sem compra com ST)
+  data_nf:       string | null;   // entrada dessa compra (yyyy-mm-dd)
+  efet_aliquota: number;
+  efet_base:     number;
+  mva:           number;
+}
+
 export interface GiroSimuladorCBSItem {
+  st?:                  GiroSimST;   // só quando totais.st_nao_rot
   id_dadospro:          number;
   cod_filial:           number;
   cod_pro:              string;

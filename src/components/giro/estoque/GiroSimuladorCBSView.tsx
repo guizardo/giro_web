@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  GiroSimuladorCBSItem, GiroSimuladorCBSTotais, GiroBeneficioCBS, CURVA_GIRO, GiroCenarioICMS,
+  GiroSimuladorCBSItem, GiroSimuladorCBSTotais, GiroBeneficioCBS, CURVA_GIRO, GiroCenarioICMS, GiroSimST,
   GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos, GiroSimPrecoFilial,
 } from '@/types/giro';
 import { Card } from '@/components/ui/card';
@@ -81,6 +81,16 @@ const CENARIO_LABEL: Record<GiroCenarioICMS, string> = {
 };
 
 const fmt2 = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Saldo ST (não optante do ROT ST), igual ao quadro ST da Formação de Preço do Retaguarda
+// (UCIRCULAR.MTFormacaoCalcFields): Efetivo = preço × base/100 × alíq/100 em 2 casas;
+// Saldo = Crédito − Efetivo. Sem compra com ST: crédito e efetivo vazios, saldo 0,00.
+const arred2 = (v: number) => Math.round((v + Math.sign(v) * 1e-9) * 100) / 100;
+function saldoST(st: GiroSimST, preco: number) {
+  if (st.credito == null) return { efetivo: null as number | null, saldo: 0 };
+  const efetivo = arred2(preco * st.efet_base / 100 * st.efet_aliquota / 100);
+  return { efetivo, saldo: arred2(st.credito - efetivo) };
+}
 const fmtPct = (v: number) => `${fmt2(v)}%`;
 const toNum = (s: string) => s.trim().replace(',', '.');
 const num = (s: string, padrao: number) => { const n = Number(toNum(s)); return Number.isFinite(n) && toNum(s) !== '' ? n : padrao; };
@@ -581,7 +591,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
       value: t?.reajuste_medio_ponderado != null ? fmtPct(t.reajuste_medio_ponderado) : '—', color: 'text-foreground' },
   ];
 
-  const colSpan = 13 + (ajustador ? 3 : 0);
+  const stAtivo = !!totais?.st_nao_rot;
+  const colSpan = 13 + (ajustador ? 3 : 0) + (stAtivo ? 3 : 0);
   const abrirDetalhe = (id: number, filial: number) =>
     setExpandido(e => e && e.id === id && e.filial === filial ? null : { id, filial });
 
@@ -905,6 +916,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                 <ThGrupo colSpan={ajustador ? 3 : 2} title="Margem CLD: hoje → 2027 no preço atual → 2027 no preço novo">Margem</ThGrupo>
                 <ThGrupo colSpan={ajustador ? 3 : 2} title="Preço: atual → sugerido → novo (o que vai para o Retaguarda)">Preço</ThGrupo>
                 <Th rowSpan={2} col="variacao_perc" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right align-bottom border-l" title="Variação do preço sugerido sobre o atual">Var.</Th>
+                {stAtivo && (
+                  <ThGrupo colSpan={3} title="Filial não optante do ROT ST: ST paga na compra (crédito) contra o ICMS efetivo da venda. Só informativo: não entra na margem, na sugestão, no impacto nem no envio.">ST (não ROT)</ThGrupo>
+                )}
                 {ajustador && (
                   <Th rowSpan={2} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left align-bottom border-l bg-indigo-50/60">Ajuste</Th>
                 )}
@@ -924,6 +938,11 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                 {ajustador && (
                   <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right bg-indigo-50/60" title="Preço que será enviado ao Retaguarda. Enter grava; vazio desmarca."><Seta />Novo</Th>
                 )}
+                {stAtivo && (<>
+                  <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right border-l" title="ST paga na última compra com ST, por unidade (CRED_ST_VALOR ÷ quantidade)">Crédito</Th>
+                  <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="ICMS efetivo da venda: preço (novo, se marcado) × base efetiva × alíquota efetiva">Efetivo</Th>
+                  <Th sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-right" title="Crédito − Efetivo. Verde: positivo; vermelho: negativo">Saldo</Th>
+                </>)}
               </tr>
             </thead>
             <tbody>
@@ -955,6 +974,30 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                         : <span className="text-muted-foreground">—</span>}
                     </td>
                   );
+                };
+
+                // Saldo ST da loja da tela; preço = o novo digitado/marcado, senão o atual
+                const celulasST = (l: Linha, st: GiroSimST | undefined) => {
+                  if (!stAtivo) return null;
+                  if (!st) return (<><td className={`${td} border-l`} /><td className={td} /><td className={td} /></>);
+                  const { precoTela } = dadosAjuste(l);
+                  const preco = precoTela != null && precoTela > 0 ? precoTela : l.preco;
+                  const semPreco = !(preco > 0);
+                  const { efetivo, saldo } = saldoST(st, preco);
+                  const cor = semPreco || Math.abs(saldo) < 0.005 ? 'bg-white text-black'
+                    : saldo > 0 ? 'bg-[#00A800] text-white' : 'bg-red-600 text-white';
+                  const dica = `MVA ${fmtPct(st.mva)} | Crédito ${st.credito != null ? fmt2(st.credito) : '—'}`
+                    + ` | Efetivo ${efetivo != null ? fmt2(efetivo) : '—'} (${fmtPct(st.efet_aliquota)} × base ${fmtPct(st.efet_base)} × ${fmt2(preco)})`
+                    + ` | Saldo ${semPreco ? '—' : fmt2(saldo)}`
+                    + (st.data_nf ? `\nCrédito da compra de ${st.data_nf.split('-').reverse().join('/')}` : '\nSem compra com ST')
+                    + '\nSó informativo: não entra na margem, na sugestão, no impacto nem no envio.';
+                  return (<>
+                    <td className={`${td} text-right font-mono border-l`} title={dica}>{st.credito != null ? fmt2(st.credito) : ''}</td>
+                    <td className={`${td} text-right font-mono`} title={dica}>{efetivo != null && !semPreco ? fmt2(efetivo) : ''}</td>
+                    <td className={`${td} text-right font-mono`} title={dica}>
+                      <span className={`inline-block min-w-[3.25rem] rounded px-1 font-semibold ${cor}`}>{semPreco ? '—' : fmt2(saldo)}</span>
+                    </td>
+                  </>);
                 };
 
                 const celulaAjuste = (l: Linha) => {
@@ -1108,6 +1151,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                   <td className={`${td} text-right font-mono border-l ${(item.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (item.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
                     {item.variacao_perc != null ? `${item.variacao_perc > 0 ? '+' : ''}${fmtPct(item.variacao_perc)}` : '—'}
                   </td>
+                  {celulasST(principal, item.st)}
                   {ajustador && celulaAjuste(principal)}
                   <td className={`${td} text-right font-mono border-l ${item.impacto_mensal < -0.005 ? 'text-red-600' : item.impacto_mensal > 0.005 ? 'text-green-700' : ''}`}>
                     {fmt2(item.impacto_mensal)}
@@ -1149,6 +1193,8 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                       <td className={`${td} text-right font-mono border-l ${(f.variacao_perc ?? 0) > 0.005 ? 'text-red-600' : (f.variacao_perc ?? 0) < -0.005 ? 'text-green-700' : ''}`}>
                         {f.variacao_perc != null ? `${f.variacao_perc > 0 ? '+' : ''}${fmtPct(f.variacao_perc)}` : '—'}
                       </td>
+                      {/* ST só da loja da tela (a tag é da filial selecionada) */}
+                      {celulasST(l, undefined)}
                       {ajustador && celulaAjuste(l)}
                       <td className={`${td} text-right font-mono border-l ${(f.impacto_mensal ?? 0) < -0.005 ? 'text-red-600' : (f.impacto_mensal ?? 0) > 0.005 ? 'text-green-700' : ''}`}>
                         {f.impacto_mensal != null ? fmt2(f.impacto_mensal) : '—'}
