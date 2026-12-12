@@ -12,7 +12,9 @@ import {
 } from '@/types/giro';
 import { apiFetchClient } from '@/lib/apiFetchClient';
 import { qs } from '@/lib/utils';
-import { X, Loader2, AlertTriangle, CheckCircle2, History, RefreshCw, Send } from 'lucide-react';
+import { X, Loader2, AlertTriangle, CheckCircle2, History, RefreshCw, Send, CalendarClock } from 'lucide-react';
+import { AgendarPainel, agendaPadrao, fmtDataHoraServidor } from './AgendaEnvio';
+import type { GiroSimAgendaResponse, GiroSimAgendamento } from '@/types/giro';
 
 const fmt2 = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -116,7 +118,7 @@ function juntarResultados(antes: GiroSimEnvioResultado[] | null, novos: GiroSimE
   return Array.from(m.values());
 }
 
-export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, alterados, destino, todasLojas, nomeProduto, onClose }: {
+export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, alterados, destino, todasLojas, nomeProduto, agenda, onClose }: {
   filial: string;
   marcados: number;
   marcadosOutrasLojas?: number; // produtos marcados só em outras lojas (preço por loja): não vão com a tag ligada
@@ -125,9 +127,15 @@ export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, a
   todasLojas: boolean;          // tag "preço igual em todas as lojas" (ou CONFIG.PRECOS_FILIAIS = 0)
                                 // desligada: envia as marcações de todas as lojas, cada uma na sua loja
   nomeProduto: (idDadospro: number) => string | undefined;
+  // MVC com agendamento (contrato 5) e sem outro pendente na loja: oferece "Agendar"
+  agenda?: { agora?: string; toleranciaH: number; onAgendado: () => void };
   onClose: (enviou: boolean) => void;
 }) {
   const [enviando, setEnviando] = useState(false);
+  const [modo, setModo] = useState<'agora' | 'agendar'>('agora');
+  const [quando, setQuando] = useState(() => agendaPadrao(agenda?.agora));
+  const [forcarAg, setForcarAg] = useState(false);
+  const [agendado, setAgendado] = useState<GiroSimAgendamento | null>(null);
   const [progresso, setProgresso] = useState<{ feitos: number; total: number } | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [destinoMudou, setDestinoMudou] = useState(false);
@@ -187,6 +195,20 @@ export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, a
     }
   });
 
+  const agendar = () => executar(async () => {
+    const resp = await apiFetchClient<GiroSimAgendaResponse>('/api/giro/simulador-cbs/agenda', {
+      method: 'POST',
+      body: JSON.stringify({ filial: Number(filial), data_hora: `${quando.data}T${quando.hora}`, todas_lojas: todasLojas,
+        destino_esperado: destino, forcar_preco_igual: destino === 'direto' && todasLojas && forcarAg }),
+    });
+    if (!resp.ok) {
+      if (resp.codigo === 'destino_mudou') throw new DestinoMudouError(resp.erro || 'A configuração do Retaguarda mudou');
+      throw new Error(resp.erro || 'Falha ao agendar');
+    }
+    setAgendado(resp.agendamento ?? null);
+    agenda?.onAgendado();
+  });
+
   const lista = resultados ?? [];
   const nEnviados = lista.filter(r => r.status === 'enviado').length;
   const grupos = new Map<GiroSimEnvioResultado['status'], GiroSimEnvioResultado[]>();
@@ -212,8 +234,27 @@ export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, a
               <p>{erro}</p>
               <p>Recarregue a tela para ver o destino atual antes de enviar.</p>
             </div>
+          ) : agendado ? (
+            <div className="space-y-2">
+              <p className="flex items-center gap-2 text-green-800">
+                <CalendarClock className="h-4 w-4" /> Envio agendado para <b>{fmtDataHoraServidor(agendado.data_hora, true)}</b> (hora do servidor da loja).
+              </p>
+              <p className="text-xs text-muted-foreground">Até lá dá para marcar, desmarcar ou cancelar o agendamento. O resultado aparece na barra do ajustador.</p>
+            </div>
           ) : !resultados ? (
             <>
+              {agenda && (
+                <div className="inline-flex rounded-md border overflow-hidden text-xs">
+                  {([['agora', 'Enviar agora'], ['agendar', 'Agendar']] as const).map(([v, l]) => (
+                    <button key={v} onClick={() => setModo(v)} disabled={enviando}
+                      className={`h-7 px-3 border-r last:border-0 ${modo === v ? 'bg-indigo-600 text-white' : 'text-muted-foreground hover:text-foreground'}`}>{l}</button>
+                  ))}
+                </div>
+              )}
+              {agenda && modo === 'agendar' && (
+                <AgendarPainel agora={agenda.agora} toleranciaH={agenda.toleranciaH} valor={quando} onChange={setQuando}
+                  destino={destino} todasLojas={todasLojas} forcar={forcarAg} onForcar={setForcarAg} />
+              )}
               <p>
                 <span className="font-semibold">{marcados}</span> {todasLojas ? `produto(s) marcado(s) na loja ${filial}` : 'marcação(ões) de preço nas lojas'}.{' '}
                 {destino === 'fila'
@@ -313,6 +354,16 @@ export function EnviarPrecosModal({ filial, marcados, marcadosOutrasLojas = 0, a
             <button onClick={() => onClose(true)} className="inline-flex items-center gap-1.5 h-9 px-4 text-sm rounded-md bg-primary text-primary-foreground">
               <RefreshCw className="h-4 w-4" /> Recarregar a tela
             </button>
+          ) : agendado ? (
+            <button onClick={() => onClose(false)} className="h-9 px-4 text-sm rounded-md bg-indigo-600 text-white hover:bg-indigo-700">Fechar</button>
+          ) : !resultados && modo === 'agendar' ? (
+            <>
+              <button onClick={() => onClose(false)} disabled={enviando} className="h-9 px-3 text-sm text-muted-foreground">Cancelar</button>
+              <button onClick={agendar} disabled={enviando || !quando.data || !quando.hora}
+                className="inline-flex items-center gap-2 h-9 px-4 text-sm rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
+                {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarClock className="h-4 w-4" />} Agendar envio
+              </button>
+            </>
           ) : !resultados ? (
             <>
               <button onClick={() => onClose(false)} disabled={enviando} className="h-9 px-3 text-sm text-muted-foreground">Cancelar</button>

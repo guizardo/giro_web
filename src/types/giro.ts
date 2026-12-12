@@ -311,6 +311,44 @@ export interface GiroSimEnvioResponse {
   resultados?: GiroSimEnvioResultado[];
 }
 
+// Envio agendado do ajustador (GIRO_SIM_AGENDA, contrato 5). Datas na hora do servidor da loja.
+// situacao: P pendente, X executando, C concluído, E erro/parou, A cancelado, V perdido (MVC parado no horário)
+export interface GiroSimAgendamento {
+  id:                  number;
+  filial:              number;
+  todas_lojas:         boolean;
+  destino:             'fila' | 'direto' | string;
+  forcar_preco_igual:  boolean;
+  data_hora:           string;
+  situacao:            'P' | 'X' | 'C' | 'E' | 'A' | 'V';
+  usuario:             number;
+  nome_usuario:        string;
+  data_criacao:        string | null;
+  usuario_cancel:      number;
+  nome_usuario_cancel: string;
+  data_inicio:         string | null;
+  data_fim:            string | null;
+  enviados:            number;
+  nao_enviados:        number;
+  digito:              number;
+  mensagem:            string;
+  resultado: {
+    contagem:     Record<string, number>;
+    nao_enviados: { id: number; id_dadospro: number; filial: number; status: string; mensagem: string }[];
+  } | null;
+}
+
+export interface GiroSimAgendaResponse {
+  ok:            boolean;
+  erro?:         string;
+  codigo?:       string;
+  agora?:        string;   // hora do servidor
+  tabela?:       boolean;
+  tolerancia_h?: number;
+  agendamentos?: GiroSimAgendamento[];
+  agendamento?:  GiroSimAgendamento;   // POST
+}
+
 export interface GiroSimPrecosResponse {
   ok:         boolean;
   erro?:      string;

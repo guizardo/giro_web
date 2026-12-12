@@ -6,6 +6,8 @@ import {
   GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos, GiroSimPrecoFilial, GiroSimuladorCBSResponse,
 } from '@/types/giro';
 import { AjusteLoteModal, CandidatoLote, PuladosLote } from './AjusteLoteModal';
+import { AgendaEnvioChip, useAgendaEnvio } from './AgendaEnvio';
+import { temRecursoApi } from '@/lib/apiSimulador';
 import { Card } from '@/components/ui/card';
 import { AvisoApiSimulador } from './AvisoApiSimulador';
 import { Input } from '@/components/ui/input';
@@ -337,6 +339,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   // Liberado junto com o simulador; só aparece com o MVC que tem o ajustador
   const ajustador = totais?.ajustador_tabela_ok !== undefined;
   const podeEditar = ajustador && tabelaOk && !loading;
+  // envio agendado: MVC da loja com contrato 5 (a API guarda e envia na hora marcada)
+  const podeAgendar = !!ajustador && !!tabelaOk && temRecursoApi(totais?.api, 5);
+  const agenda = useAgendaEnvio(filialAtual, podeAgendar, refresh);
   // Tag "preço igual em todas as lojas": começa pela configuração (CONFIG.PRECOS_FILIAIS
   // = 0 = mesmo preço em todas) e pode ser trocada à mão em qualquer caso
   const precoUnicoConfig = (totais?.ajustador_precos_filiais ?? 0) === 0;
@@ -832,6 +837,11 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                   className="h-8 px-2 rounded-md text-muted-foreground hover:text-foreground disabled:opacity-50">
                   Desmarcar carregados
                 </button>
+                {podeAgendar && (
+                  <AgendaEnvioChip pendente={agenda.pendente} ultimo={agenda.ultimo} agora={agenda.dados?.agora}
+                    podeEditar={podeEditar} onMudou={() => { agenda.reload(); setRefresh(r => r + 1); }}
+                    nomeProduto={(id) => items.find(i => i.id_dadospro === id)?.produto} />
+                )}
                 <button onClick={() => setEnviarAberto(true)} disabled={!podeEditar || lote || marcados === 0}
                   className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
                   <Send className="h-3.5 w-3.5" /> Enviar marcados ({marcados})
@@ -1332,6 +1342,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
           destino={t?.ajustador_destino ?? 'fila'}
           todasLojas={todasLojas}
           nomeProduto={(id) => items.find(i => i.id_dadospro === id)?.produto}
+          agenda={podeAgendar && !agenda.pendente
+            ? { agora: agenda.dados?.agora, toleranciaH: agenda.dados?.tolerancia_h ?? 2, onAgendado: agenda.reload }
+            : undefined}
           onClose={(enviou) => { setEnviarAberto(false); if (enviou) setRefresh(r => r + 1); }}
         />
       )}
