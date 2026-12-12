@@ -5,6 +5,7 @@ import FilialSelect from '@/components/giro/sidebar/FilialSelect';
 import SidebarShell from '@/components/giro/sidebar/SidebarShell';
 import BackendGate from '@/components/giro/BackendGate';
 import LogoutButton from '@/components/giro/sidebar/LogoutButton';
+import VersaoGiro from '@/components/giro/sidebar/VersaoGiro';
 import { BarChart3 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { simuladorReformaLiberado } from '@/lib/empresaFlags';
@@ -58,6 +59,7 @@ export default async function GiroLayout({ children }: { children: React.ReactNo
         </p>
       )}
       <p className="text-xs text-muted-foreground">Logidoc · {new Date().getFullYear()}</p>
+      <VersaoGiro />
       <LogoutButton />
     </div>
   );
