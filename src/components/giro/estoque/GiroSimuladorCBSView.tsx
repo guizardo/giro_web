@@ -3,8 +3,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GiroSimuladorCBSItem, GiroSimuladorCBSTotais, GiroBeneficioCBS, CURVA_GIRO, GiroCenarioICMS, GiroSimST,
-  GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos, GiroSimPrecoFilial,
+  GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos, GiroSimPrecoFilial, GiroSimuladorCBSResponse,
 } from '@/types/giro';
+import { AjusteLoteModal, CandidatoLote, PuladosLote } from './AjusteLoteModal';
 import { Card } from '@/components/ui/card';
 import { AvisoApiSimulador } from './AvisoApiSimulador';
 import { Input } from '@/components/ui/input';
@@ -236,6 +237,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   const [msgAjuste, setMsgAjuste] = useState<{ tipo: 'erro' | 'ok'; texto: string } | null>(null);
   const [lote, setLote]           = useState(false);
   const [enviarAberto, setEnviarAberto] = useState(false);
+  const [loteAberto, setLoteAberto] = useState(false);          // ajuste em lote: perderam benefício
+  // abre o envio quando a lista recarregar: 1 = esperando começar a carregar, 2 = esperando terminar
+  const [enviarAposCarga, setEnviarAposCarga] = useState<0 | 1 | 2>(0);
   const [historico, setHistorico] = useState<GiroSimuladorCBSItem | null>(null);
   const [refresh, setRefresh]     = useState(0);
   // Tag "preço igual em todas as lojas": null = da configuração; marcada à mão sobrepõe
@@ -396,8 +400,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
   // Grava (preço > 0) ou descarta (preço 0) rascunhos no GIRO_SIM_PRECO, uma chamada
   // por loja. Preço igual em todas: o MVC replica (ou remove) nas outras lojas do
   // produto; aqui a tela espelha o mesmo resultado nas linhas carregadas.
-  const gravar = useCallback(async (lista: { linha: Linha; preco: number; irmas: Linha[] }[]) => {
-    if (lista.length === 0) return;
+  const gravar = useCallback(async (lista: { linha: Linha; preco: number; irmas: Linha[] }[]): Promise<boolean> => {
+    if (lista.length === 0) return true;
+    let ok = true;
     const chaves = lista.map(l => chaveLinha(l.linha));
     setSalvando(s => ({ ...s, ...Object.fromEntries(chaves.map(k => [k, true])) }));
     setMsgAjuste(null);
@@ -462,6 +467,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
             return novo;
           });
           if (resp.erros?.length) {
+            ok = false;
             setMsgAjuste({ tipo: 'erro', texto: resp.erros.map(e => `${e.id_dadospro}: ${e.erro}`).join(' · ') });
           } else if (todasLojas && resp.todas_filiais === undefined) {
             setMsgAjuste({ tipo: 'erro', texto: 'O servidor da empresa ainda não marca o preço nas outras lojas (atualizar o MVC). A marcação ficou só nesta loja.' });
@@ -469,10 +475,12 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         }
       }
     } catch (e) {
+      ok = false;
       setMsgAjuste({ tipo: 'erro', texto: e instanceof Error ? e.message : String(e) });
     } finally {
       setSalvando(s => { const n = { ...s }; for (const k of chaves) delete n[k]; return n; });
     }
+    return ok;
   }, [param, todasLojas]);
 
   const confirmarEdicao = (linha: Linha, irmas: Linha[]) => {
@@ -510,6 +518,64 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
     await gravar(alvo);
     setLote(false);
   };
+
+  // Ajuste em lote: TODOS os produtos da filial que perderam benefício (todas as páginas,
+  // sem os outros filtros da tela), com os parâmetros da tela. Mesmas regras de
+  // "Marcar sugeridos", sem sobrescrever marcação existente nem produto pendente na lista.
+  const carregarLote = useCallback(async () => {
+    const dados: GiroSimuladorCBSItem[] = [];
+    for (let off = 0; ; off += PAGE_SIZE) {
+      const r = await apiFetchClient<GiroSimuladorCBSResponse>(`/api/giro/simulador-cbs${qs({
+        filial: filialAtual, limit: PAGE_SIZE, offset: off,
+        aliquota_cbs:     toNum(param.aliquota) || undefined,
+        aliquota_ibs_uf:  toNum(param.ibsUf) || undefined,
+        aliquota_ibs_mun: toNum(param.ibsMun) || undefined,
+        cenario:          param.cenario,
+        credito_simples:  toNum(param.credSimples) || undefined,
+        margem_alvo:      toNum(param.margemAlvo) || undefined,
+        aliq_das:         toNum(param.aliqDas) || undefined,
+        partilha_cbs:     toNum(param.partilha) || undefined,
+        beneficio:        'perdeu',
+        outras_filiais:   '1',
+      })}`);
+      const pag = r.dados ?? [];
+      dados.push(...pag);
+      if (pag.length === 0 || dados.length >= (r.Total ?? 0)) break;
+    }
+    const candidatos: CandidatoLote<{ linha: Linha; irmas: Linha[] }>[] = [];
+    const pulados: PuladosLote = { semSugestao: 0, jaMarcado: 0, pendente: 0, alterado: 0 };
+    for (const it of dados) {
+      const linhas = linhasDoProduto(it);
+      for (const l of linhas) {
+        if (todasLojas && !l.principal) continue;
+        if (l.alterado_retaguarda) { pulados.alterado++; continue; }
+        if (rascunhoDe(l)) { pulados.jaMarcado++; continue; }
+        if (l.envio && l.envio.situacao === 'F' && !l.envio.aplicado) { pulados.pendente++; continue; }
+        if (!(l.preco > 0) || l.preco_sugerido == null || Math.abs(l.preco_sugerido - l.preco) < 0.005) { pulados.semSugestao++; continue; }
+        candidatos.push({
+          ref: { linha: l, irmas: linhas }, produto: it.produto, filial: l.filial,
+          preco: l.preco, sugerido: l.preco_sugerido, varPerc: (l.preco_sugerido / l.preco - 1) * 100,
+          venda30: l.principal ? it.venda_30d : l.loja?.venda_30d ?? 0,
+          impacto: l.principal ? it.impacto_mensal : l.loja?.impacto_mensal ?? 0,
+        });
+      }
+    }
+    return { candidatos, pulados, produtos: dados.length };
+  }, [filialAtual, param, todasLojas, linhasDoProduto, rascunhoDe]);
+
+  const marcarLote = useCallback(async (lista: CandidatoLote<{ linha: Linha; irmas: Linha[] }>[]) => {
+    setLote(true);
+    const ok = await gravar(lista.map(c => ({ linha: c.ref.linha, preco: c.sugerido, irmas: c.ref.irmas })));
+    setLote(false);
+    return ok;
+  }, [gravar]);
+
+  // Depois do lote a lista recarrega (os totais de marcados vêm do banco) e, se o
+  // usuário pediu, o envio abre com a contagem já atualizada
+  useEffect(() => {
+    if (enviarAposCarga === 1 && loading) setEnviarAposCarga(2);
+    else if (enviarAposCarga === 2 && !loading && totais) { setEnviarAposCarga(0); setEnviarAberto(true); }
+  }, [enviarAposCarga, loading, totais]);
 
   const desmarcarCarregados = async () => {
     const alvo: { linha: Linha; preco: number; irmas: Linha[] }[] = [];
@@ -750,6 +816,13 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                 ))}
               </span>
               <span className="ml-auto flex items-center gap-2">
+                {!regimeSimples && (
+                  <button onClick={() => setLoteAberto(true)} disabled={!podeEditar || lote || !(t?.perderam_beneficio)}
+                    title="Marca o preço sugerido em TODOS os produtos da loja que perderam benefício (não só os carregados) e pergunta se envia para o Retaguarda"
+                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-red-300 bg-white text-red-800 hover:bg-red-50 disabled:opacity-50">
+                    <CheckCheck className="h-3.5 w-3.5" /> Ajustar perderam benefício ({t?.perderam_beneficio ?? 0})
+                  </button>
+                )}
                 <button onClick={marcarSugeridos} disabled={!podeEditar || lote}
                   title="Usa o preço sugerido como preço novo nos produtos carregados (filtre por seção/grupo antes)"
                   className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-100 disabled:opacity-50">
@@ -1235,6 +1308,21 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         </div>
       </Card>
 
+      {loteAberto && (
+        <AjusteLoteModal
+          filial={filialAtual}
+          todasLojas={todasLojas}
+          destino={t?.ajustador_destino ?? 'fila'}
+          carregar={carregarLote}
+          onMarcar={marcarLote}
+          onFechar={(acao) => {
+            setLoteAberto(false);
+            if (acao === 'nada') return;
+            if (acao === 'enviar') setEnviarAposCarga(1);
+            setRefresh(r => r + 1);
+          }}
+        />
+      )}
       {enviarAberto && (
         <EnviarPrecosModal
           filial={filialAtual}
