@@ -207,7 +207,8 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
       dica: temFcp && icmsDeb27 != null
         ? `${composicaoIcms}\nHoje: ICMS ${fmt(cld.impostos_debitos.icms)} · FCP ${fmt(cld.impostos_debitos.fcp ?? 0)}\n2027: ICMS ${fmt(separa(icmsDeb27).icms)} · FCP ${fmt(separa(icmsDeb27).fcp)}`
         : composicaoIcms },
-    { label: 'Crédito de ICMS (nota)', hoje: neg(icmsCredH), futuro: neg(icmsCred27), alvo: neg(icmsCred27), tipo: 'icms' },
+    { label: s.icms_presumido ? 'Crédito de ICMS (presumido)' : 'Crédito de ICMS (nota)', hoje: neg(icmsCredH), futuro: neg(icmsCred27), alvo: neg(icmsCred27), tipo: 'icms',
+      dica: s.icms_presumido && s.custo > 0 ? `Sem NF de compra: ${pct(icmsCredH / s.custo * 100)} × custo ${fmt(s.custo)}` : undefined },
     { label: 'ICMS a pagar', hoje: fmt(icmsPagH), futuro: fmt(icmsPag27), alvo: fmt(icmsPagA), tipo: 'icms', destaque: true },
 
     ...(s.base_iva != null ? [
@@ -328,17 +329,21 @@ function Bloco({ titulo, linhas }: { titulo: string; linhas: [string, string][] 
 // Conteúdo do CLD (resumo, comparativo 2027, CSTs e blocos de impostos). Usado no
 // modal e, no Simulador CBS/IBS, na linha de detalhe aberta embaixo do produto
 // (layout "linha": tudo lado a lado para caber na largura da tabela).
-export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, credSimples, paramRtc, layout = 'modal', onCarregado }: {
+export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, credSimples, credIcmsPres, paramRtc, layout = 'modal', onCarregado }: {
   idDadospro:   number;
   codFilial:    number;
   simulacao?:   GiroSimuladorCBSItem;
   precoNovo?:   number | null;        // preço novo marcado: 3ª coluna do comparativo 2027
   credSimples?: string;               // % de crédito de fornecedor do Simples (parâmetro da tela)
+  credIcmsPres?: { p000: string; p020: string }; // simulador: crédito de ICMS presumido sem NF ligado
   paramRtc?:    ParamRTC;             // alíquotas/cenário da tela para refazer a nota no preço novo
   layout?:      'modal' | 'linha';
   onCarregado?: (cld: GiroProdutoCLD) => void;
 }) {
-  const path = `/api/giro/produto-cld${qs({ id_dadospro: String(idDadospro), cod_filial: String(codFilial) })}`;
+  // Simulador com crédito de ICMS presumido e produto sem NF: o CLD de hoje usa a mesma regra da lista
+  const pres = credIcmsPres && simulacao?.icms_presumido ? credIcmsPres : undefined;
+  const path = `/api/giro/produto-cld${qs({ id_dadospro: String(idDadospro), cod_filial: String(codFilial),
+    ...(pres ? { cred_icms_presumido: '1', cred_presumido_000: pres.p000.trim().replace(',', '.'), cred_presumido_020: pres.p020.trim().replace(',', '.') } : {}) })}`;
   const { data, loading, error } = useGiroFetch<GiroProdutoCLDResponse>(path);
   const cld = data?.cld;
   const linha = layout === 'linha';
@@ -448,7 +453,7 @@ export function CLDDetalhe({ idDadospro, codFilial, simulacao, precoNovo, credSi
       <Bloco titulo="NF de referência" linhas={[
         ['Nº',   cld.nf.numero ? String(cld.nf.numero) : '—'],
         ['Data', cld.nf.data || '—'],
-        ['CFOP', cld.nf.cfop || '—'],
+        ['CFOP', cld.nf.cfop || (cld.nf.icms_presumido ? 'sem NF · ICMS presumido' : '—')],
       ]} />
     </div>
   );

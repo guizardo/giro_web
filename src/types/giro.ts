@@ -181,6 +181,7 @@ export interface GiroProdutoCLDNF {
   numero: number | null;
   data:   string | null;
   cfop:   string | null;
+  icms_presumido?: boolean;   // sem NF: crédito de ICMS presumido (simulador, contrato 6)
 }
 
 export interface GiroProdutoCLD {
@@ -233,6 +234,9 @@ export interface GiroSimuladorCBSParametros {
   aliquota_ibs_mun?: number;
   cenario?:          GiroCenarioICMS;
   credito_simples:   number;
+  cred_icms_presumido?: boolean;
+  cred_presumido_000?:  number;
+  cred_presumido_020?:  number;
   margem_alvo:       number | null;
 }
 
@@ -376,6 +380,7 @@ export interface GiroSimuladorCBSTotais {
   ganharam_beneficio:       number;
   sem_cclasstrib:           number;
   fornecedor_simples:       number;
+  icms_presumido?:          number;   // produtos com crédito de ICMS presumido (sem NF), contrato 6
   com_preco_sugerido:       number;
   impacto_mensal:           number;
   reajuste_medio_ponderado: number | null;
@@ -467,6 +472,7 @@ export interface GiroSimuladorCBSItem {
   crt_fornecedor:       number;
   fornecedor_simples:   boolean;
   tem_nf_entrada:       boolean;
+  icms_presumido?:      boolean;   // sem NF: crédito de ICMS presumido (custo × % do CST), contrato 6
   // Só quando a filial é do Simples puro (margem e valores no modelo do DAS)
   simples_monofasico?:  boolean;   // CST PIS 04/05/06: receita segregada hoje
   simples_icms_st?:     boolean;

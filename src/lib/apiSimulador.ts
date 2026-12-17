@@ -16,9 +16,10 @@ export const RECURSOS_CONTRATO: Record<number, string> = {
   3: 'composição do ICMS da venda (alíquota cheia, base reduzida e FCP)',
   4: 'Saldo ST de filial não optante do ROT ST',
   5: 'agendamento do envio de preços',
+  6: 'crédito de ICMS presumido para produto sem nota de compra',
 };
 
-export const CONTRATO_MINIMO = 5;
+export const CONTRATO_MINIMO = 6;
 
 // O MVC da loja já tem o recurso do contrato n (para esconder o que ele não atende)
 export const temRecursoApi = (api: GiroApiSimulador | null | undefined, n: number) => (api?.contrato ?? 0) >= n;

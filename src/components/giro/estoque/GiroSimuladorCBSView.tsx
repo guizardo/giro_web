@@ -46,6 +46,10 @@ interface Parametros {
   // e % da partilha do DAS que vira CBS+IBS em 2027 (Anexo I faixas 1-5: 15,33 + 0,17).
   aliqDas:     string;
   partilha:    string;
+  // Produto sem NF de entrada: crédito de ICMS presumido = custo × % pelo CST de saída
+  credIcmsPres: boolean;
+  credPres000:  string;   // CST 00 (tributado integral)
+  credPres020:  string;   // CST 20 (base reduzida, ex. cesta básica)
 }
 
 interface Props {
@@ -77,7 +81,12 @@ const PAGE_SIZE = 1000; // cada página recalcula a filial no backend: páginas 
 const PARAM_PADRAO: Parametros = {
   aliquota: '10,4', ibsUf: '0,05', ibsMun: '0,05', cenario: 'base_icms',
   credSimples: '1,0', margemAlvo: '', aliqDas: '', partilha: '15,5',
+  credIcmsPres: false, credPres000: '12', credPres020: '7',
 };
+// Parâmetros do crédito de ICMS presumido na query do MVC (contrato 6); desligado = não manda nada
+const credPresQs = (p: Parametros) => p.credIcmsPres
+  ? { cred_icms_presumido: '1', cred_presumido_000: toNum(p.credPres000) || undefined, cred_presumido_020: toNum(p.credPres020) || undefined }
+  : {};
 const CENARIO_LABEL: Record<GiroCenarioICMS, string> = {
   base_icms: 'CBS/IBS na base do ICMS',
   fora_icms: 'CBS/IBS fora da base do ICMS',
@@ -277,6 +286,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
     aliquota_ibs_mun: toNum(param.ibsMun) || undefined,
     cenario:          param.cenario,
     credito_simples:  toNum(param.credSimples) || undefined,
+    ...credPresQs(param),
     margem_alvo:      toNum(param.margemAlvo) || undefined,
     aliq_das:         toNum(param.aliqDas) || undefined,
     partilha_cbs:     toNum(param.partilha) || undefined,
@@ -303,6 +313,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
     aliquota_ibs_mun: toNum(param.ibsMun) || undefined,
     cenario:          param.cenario,
     credito_simples:  toNum(param.credSimples) || undefined,
+    ...credPresQs(param),
     margem_alvo:      toNum(param.margemAlvo) || undefined,
     aliq_das:         toNum(param.aliqDas) || undefined,
     partilha_cbs:     toNum(param.partilha) || undefined,
@@ -537,6 +548,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         aliquota_ibs_mun: toNum(param.ibsMun) || undefined,
         cenario:          param.cenario,
         credito_simples:  toNum(param.credSimples) || undefined,
+        ...credPresQs(param),
         margem_alvo:      toNum(param.margemAlvo) || undefined,
         aliq_das:         toNum(param.aliqDas) || undefined,
         partilha_cbs:     toNum(param.partilha) || undefined,
@@ -605,7 +617,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
       'Custo CLD hoje', 'Margem hoje (%)', 'PIS+COFINS a pagar',
       'Base CBS/IBS', 'CBS débito', 'IBS débito', 'ICMS+FCP 2027', 'Crédito CBS', 'Crédito IBS', 'CBS+IBS a pagar',
       'Custo CLD 2027', 'Margem 2027 (%)', 'Preço sugerido', 'Variação (R$)', 'Variação (%)',
-      'Impacto mensal (R$)', 'Benefício', 'Fornecedor Simples',
+      'Impacto mensal (R$)', 'Benefício', 'Fornecedor Simples', 'ICMS presumido (sem NF)',
       ...(ajustador ? ['Preço novo', 'Margem nova (%)', 'Situação ajuste'] : []),
     ];
     const rows = items.map(d => {
@@ -618,13 +630,13 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
         d.custo_cld_hoje, d.margem_hoje, d.pis_cofins_pagar,
         d.base_iva ?? '', d.cbs_valor ?? d.cbs_debito, d.ibs_valor ?? '', d.icms_2027 ?? '', d.credito_cbs ?? d.cbs_credito, d.credito_ibs ?? '', d.cbs_pagar,
         d.custo_cld_2027, d.margem_2027, d.preco_sugerido, d.variacao_valor, d.variacao_perc,
-        d.impacto_mensal, d.beneficio, d.fornecedor_simples ? 'Sim' : 'Não',
+        d.impacto_mensal, d.beneficio, d.fornecedor_simples ? 'Sim' : 'Não', d.icms_presumido ? 'Sim' : 'Não',
         ...(ajustador ? [rasc?.preco_novo ?? '', rasc ? (margemNoPreco(d, rasc.preco_novo) ?? '') : '', situacao] : []),
       ];
     });
     rows.push(
       [],
-      [`Parâmetros: CBS ${param.aliquota}% · IBS UF ${param.ibsUf}% + Mun ${param.ibsMun}% · ${CENARIO_LABEL[param.cenario]} · crédito Simples ${param.credSimples}% · ${param.margemAlvo ? `margem-alvo ${param.margemAlvo}%` : 'mantém margem atual'} · filial ${filialAtual}`],
+      [`Parâmetros: CBS ${param.aliquota}% · IBS UF ${param.ibsUf}% + Mun ${param.ibsMun}% · ${CENARIO_LABEL[param.cenario]} · crédito Simples ${param.credSimples}%${param.credIcmsPres ? ` · ICMS presumido sem NF ${param.credPres000}% (CST 00) / ${param.credPres020}% (CST 20)` : ''} · ${param.margemAlvo ? `margem-alvo ${param.margemAlvo}%` : 'mantém margem atual'} · filial ${filialAtual}`],
     );
     downloadXlsx(`simulador_cbs_ibs_2027_filial_${filialAtual}.xlsx`, headers, rows, 'Simulador CBS IBS');
     setExportando(false);
@@ -655,6 +667,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
       { label: 'Sem cClassTrib (alíq. cheia)', value: t ? String(t.sem_cclasstrib) : '—', color: 'text-amber-600',
         onClick: () => setSoSemClass(v => !v), ativo: soSemClass },
       { label: 'Comprados de Simples', value: t ? String(t.fornecedor_simples) : '—', color: 'text-indigo-600' },
+      ...(param.credIcmsPres ? [{ label: 'ICMS presumido (sem NF)', value: t?.icms_presumido != null ? String(t.icms_presumido) : '—', color: 'text-amber-700' }] : []),
     ] : []),
     { label: 'Impacto mensal no lucro', value: t ? `R$ ${fmt2(t.impacto_mensal)}` : '—',
       color: t && t.impacto_mensal < 0 ? 'text-red-600' : 'text-green-700' },
@@ -745,6 +758,24 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
               <span className="text-xs text-muted-foreground" title="Crédito de CBS/IBS sobre o valor da compra quando o fornecedor é do Simples (pago no DAS)">Crédito fornec. Simples (%)</span>
               <Input value={paramEdit.credSimples} onChange={e => setParamEdit(p => ({ ...p, credSimples: e.target.value }))} className="w-24 h-9 bg-background" />
             </div>
+            {temRecursoApi(totais?.api, 6) && (
+              <div className="flex flex-col gap-1">
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer"
+                  title="Para produto sem nota de entrada (loja que não lança as compras): considera um crédito de ICMS de custo × % pelo CST de saída. CST 00 (tributado integral) e CST 20 (base reduzida, ex. cesta básica). Outros CSTs (ST, isento) seguem sem crédito. Vale para a margem de hoje e a de 2027.">
+                  <input type="checkbox" checked={paramEdit.credIcmsPres}
+                    onChange={e => setParamEdit(p => ({ ...p, credIcmsPres: e.target.checked }))} />
+                  Sem NF: crédito ICMS presumido (%)
+                </label>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-muted-foreground">CST 00</span>
+                  <Input value={paramEdit.credPres000} disabled={!paramEdit.credIcmsPres}
+                    onChange={e => setParamEdit(p => ({ ...p, credPres000: e.target.value }))} className="w-14 h-9 bg-background" />
+                  <span className="text-[10px] text-muted-foreground">CST 20</span>
+                  <Input value={paramEdit.credPres020} disabled={!paramEdit.credIcmsPres}
+                    onChange={e => setParamEdit(p => ({ ...p, credPres020: e.target.value }))} className="w-14 h-9 bg-background" />
+                </div>
+              </div>
+            )}
           </>
         )}
         <div className="flex flex-col gap-1">
@@ -1189,6 +1220,9 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                     <div className="truncate">
                       {item.cod_pro && <span className="mr-1 font-mono font-normal text-[10px] text-muted-foreground">{item.cod_pro}</span>}
                       {item.produto}
+                      {item.icms_presumido && (
+                        <span className="ml-1 rounded bg-amber-50 border border-amber-300 px-1 text-[9px] font-semibold text-amber-800" title="Sem nota de entrada: crédito de ICMS presumido (custo × % do CST) nos parâmetros">ICMS pres.</span>
+                      )}
                       {item.fornecedor_simples && (
                         <span className="ml-1 rounded bg-indigo-50 border border-indigo-200 px-1 text-[9px] font-semibold text-indigo-700" title="Última compra de fornecedor do Simples: crédito de CBS/IBS reduzido">SN</span>
                       )}
@@ -1296,6 +1330,7 @@ export default function GiroSimuladorCBSView({ filialAtual }: Props) {
                         rascunho={rascunhoDe(principal)}
                         simPath={simPathFilial}
                         credSimples={param.credSimples}
+                        credIcmsPres={param.credIcmsPres ? { p000: param.credPres000, p020: param.credPres020 } : undefined}
                         paramRtc={{ aliquotaCbs: num(param.aliquota, 10.4), ibsUf: num(param.ibsUf, 0.05), ibsMun: num(param.ibsMun, 0.05), cenario: param.cenario }}
                         onTrocarLoja={(f) => setExpandido({ id: item.id_dadospro, filial: f })}
                         onFechar={() => setExpandido(null)}
