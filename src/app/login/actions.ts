@@ -157,6 +157,7 @@ export async function login(
     device_id,
     token:  userToken,
     simulador_reforma: simuladorReforma, // lido por lib/empresaFlags.ts
+    simulador_cadastro: simuladorCadastro, // idem: Simulador pelo cadastro (cliente sem NF de compra)
   });
 
   const cookieStore = cookies();

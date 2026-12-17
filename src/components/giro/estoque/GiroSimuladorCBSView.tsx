@@ -54,6 +54,7 @@ interface Parametros {
 
 interface Props {
   filialAtual: string;
+  credPresumidoPadrao?: boolean;   // tag Simulador pelo cadastro (portal admin): ICMS presumido já marcado
 }
 
 // Uma linha de ajuste: o produto na loja da tela (principal) ou numa das outras lojas
@@ -213,13 +214,14 @@ function tituloIva(item: GiroSimuladorCBSItem): string {
   ].join('\n');
 }
 
-export default function GiroSimuladorCBSView({ filialAtual }: Props) {
+export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao = false }: Props) {
+  const paramInicial: Parametros = { ...PARAM_PADRAO, credIcmsPres: credPresumidoPadrao };
   // Parâmetros: edição local, só valem ao clicar em "Recalcular"
-  const [paramEdit, setParamEdit] = useState<Parametros>(PARAM_PADRAO);
-  const [param, setParam]         = useState<Parametros>(PARAM_PADRAO);
+  const [paramEdit, setParamEdit] = useState<Parametros>(paramInicial);
+  const [param, setParam]         = useState<Parametros>(paramInicial);
   // padrão das alíquotas: começa em 10,4/0,05/0,05 e troca pelo do banco
   // (SP_RTC_BASE_ALIQUOTAS) na primeira resposta do MVC
-  const [padrao, setPadrao]       = useState<Parametros>(PARAM_PADRAO);
+  const [padrao, setPadrao]       = useState<Parametros>(paramInicial);
 
   const buscaInputRef = useRef<HTMLInputElement>(null);
   const [busca, setBusca]   = useState('');
