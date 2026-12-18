@@ -291,7 +291,7 @@ export default function GiroPerdaView({
             <div className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">Curva</span>
               <Select value={curvaAtual || 'all'} onValueChange={(v) => navigate({ curva: (!v || v === 'all') ? '' : v })}>
-                <SelectTrigger className="w-36 h-9 bg-background"><SelectValue placeholder="Curva" /></SelectTrigger>
+                <SelectTrigger className="w-36 h-9 bg-background"><SelectValue>{(v: string) => !v || v === 'all' ? 'Todas' : `${v} — ${CURVA_GIRO[v]?.label ?? ''}`}</SelectValue></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Todas</SelectItem>
                   {['A','B','C','D','E'].map(c => (

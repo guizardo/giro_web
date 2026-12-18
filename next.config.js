@@ -12,7 +12,12 @@ function versaoBuild() {
   }
   return { data, commit };
 }
-const VERSAO = versaoBuild();
+// O build avalia este arquivo mais de uma vez (processos de compilação do servidor e
+// do navegador), às vezes em minutos diferentes: a primeira avaliação grava a versão
+// no ambiente e as seguintes (processos filhos herdam o ambiente) reaproveitam.
+// GIRO_VERSAO no deploy fixa o valor de fora.
+if (!process.env.GIRO_VERSAO) process.env.GIRO_VERSAO = versaoBuild().data;
+const VERSAO = { data: process.env.GIRO_VERSAO, commit: versaoBuild().commit };
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {

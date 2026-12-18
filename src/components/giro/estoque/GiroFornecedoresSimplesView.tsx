@@ -198,7 +198,7 @@ export default function GiroFornecedoresSimplesView({ filialAtual }: Props) {
         <div className="flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Período</span>
           <Select value={paramEdit.meses} onValueChange={(v) => setParamEdit(p => ({ ...p, meses: v ?? '12' }))}>
-            <SelectTrigger className="w-36 h-9 bg-background"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-36 h-9 bg-background"><SelectValue>{(v: string) => `Últimos ${v} meses`}</SelectValue></SelectTrigger>
             <SelectContent>
               {['3', '6', '12', '24'].map(m => <SelectItem key={m} value={m}>Últimos {m} meses</SelectItem>)}
             </SelectContent>

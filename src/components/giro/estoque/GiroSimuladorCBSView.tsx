@@ -752,7 +752,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
             <div className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground" title="Na base do ICMS (tese das SEFAZ): ICMS sobre o preço cheio. Fora da base: ICMS sobre preço − CBS − IBS.">ICMS</span>
               <Select value={paramEdit.cenario} onValueChange={(v) => setParamEdit(p => ({ ...p, cenario: v === 'fora_icms' ? 'fora_icms' : 'base_icms' }))}>
-                <SelectTrigger className="w-60 h-9 bg-background"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="w-60 h-9 bg-background"><SelectValue>{(v: string) => CENARIO_LABEL[v === 'fora_icms' ? 'fora_icms' : 'base_icms']}</SelectValue></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="base_icms">{CENARIO_LABEL.base_icms} (padrão)</SelectItem>
                   <SelectItem value="fora_icms">{CENARIO_LABEL.fora_icms}</SelectItem>
@@ -930,14 +930,14 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
         {!!secoes?.length && (
           <div className="flex items-center gap-2">
             <Select value={secao || 'all'} onValueChange={(v) => { setSecao(!v || v === 'all' ? '' : v); setGrupoId(''); }}>
-              <SelectTrigger className="w-44 h-8 text-xs"><SelectValue placeholder="Seção" /></SelectTrigger>
+              <SelectTrigger className="w-44 h-8 text-xs"><SelectValue>{(v: string) => !v || v === 'all' ? 'Todas as seções' : (secoes.find(s => String(s.codigo) === v)?.descricao || `Seção ${v}`)}</SelectValue></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todas as seções</SelectItem>
                 {secoes.map(s => <SelectItem key={s.codigo} value={String(s.codigo)}>{s.descricao || `Seção ${s.codigo}`}</SelectItem>)}
               </SelectContent>
             </Select>
             <Select value={grupoId || 'all'} onValueChange={(v) => setGrupoId(!v || v === 'all' ? '' : v)} disabled={!secao || grupos.length === 0}>
-              <SelectTrigger className="w-40 h-8 text-xs"><SelectValue placeholder="Grupo" /></SelectTrigger>
+              <SelectTrigger className="w-40 h-8 text-xs"><SelectValue>{(v: string) => !v || v === 'all' ? 'Todos os grupos' : (grupos.find(g => g.id === v)?.descricao || 'Grupo')}</SelectValue></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todos os grupos</SelectItem>
                 {grupos.map(g => <SelectItem key={g.id} value={g.id}>{g.descricao || `Grupo ${g.grupo}`}</SelectItem>)}
@@ -1008,7 +1008,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
           <div className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">Curva</span>
             <Select value={curva || 'all'} onValueChange={(v) => setCurva(!v || v === 'all' ? '' : v)}>
-              <SelectTrigger className="w-36 h-9 bg-background"><SelectValue placeholder="Curva" /></SelectTrigger>
+              <SelectTrigger className="w-36 h-9 bg-background"><SelectValue>{(v: string) => !v || v === 'all' ? 'Todas' : `${v} — ${CURVA_GIRO[v]?.label ?? ''}`}</SelectValue></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todas</SelectItem>
                 {['A', 'B', 'C', 'D', 'E'].map(c => <SelectItem key={c} value={c}>{c} — {CURVA_GIRO[c]?.label}</SelectItem>)}
