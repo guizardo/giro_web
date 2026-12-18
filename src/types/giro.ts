@@ -421,6 +421,8 @@ export interface GiroSimuladorCBSItem {
   produto:              string;
   secao:                string;
   grupo:                string;
+  fornecedor?:          string | null;   // fornecedor padrão (vínculo ativo mais recente), contrato 7
+  fornecedor_id?:       string | null;   // "COD_FOR-FOR_FILIAL"
   curva:                string;
   venda_30d:            number;
   preco:                number;   // preço normal (com promoção ativa, o guardado em PRECO_GUARDA_PROMO)

@@ -260,6 +260,13 @@ function Comparativo2027({ s, cld, precoNovo, credSimples, paramRtc }: {
           {s.fornecedor_simples && ' · fornecedor do Simples'}
         </p>
       </div>
+      {(s.fornecedor !== undefined || s.secao || s.grupo) && (
+        <p className="mb-1 text-[11px] text-muted-foreground">
+          {s.fornecedor !== undefined && (<>Fornecedor padrão: <span className="font-medium text-foreground">{s.fornecedor || 'sem fornecedor ativo'}</span></>)}
+          {s.secao && (<>{s.fornecedor !== undefined && ' · '}Seção: <span className="font-medium text-foreground">{s.secao}</span></>)}
+          {s.grupo && (<> · Grupo: <span className="font-medium text-foreground">{s.grupo}</span></>)}
+        </p>
+      )}
       {!simples && (
         <p className="mb-2 text-[11px] leading-snug">
           <span className="font-semibold">Custo CLD</span> = valor da nota

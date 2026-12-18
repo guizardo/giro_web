@@ -26,6 +26,7 @@ import {
   AjusteStatus, EnviarPrecosModal, HistoricoAjusteModal, margemNoPreco, parsePreco,
 } from './SimuladorAjustador';
 import { SimuladorDetalheLinha } from './SimuladorDetalhe';
+import { FiltroFornecedor, FornecedorFiltro } from './FiltroFornecedor';
 
 // Chaves de ordenação aceitas pelo backend ('' = padrão: benefício alterado
 // primeiro, depois maior perda mensal).
@@ -227,6 +228,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
   const [busca, setBusca]   = useState('');
   const [secao, setSecao]   = useState('');
   const [grupoId, setGrupoId] = useState('');
+  const [fornecedor, setFornecedor] = useState<FornecedorFiltro | null>(null); // contrato 7
   const [curva, setCurva]   = useState('');
   const [beneficio, setBeneficio]       = useState<FiltroBeneficio>('');
   const [filtroAjuste, setFiltroAjuste] = useState<FiltroAjuste>('');
@@ -294,6 +296,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
     partilha_cbs:     toNum(param.partilha) || undefined,
     secao:            secao || undefined,
     grupo_id:         grupoId || undefined,
+    fornecedor:       fornecedor?.id,
     curva:            curva || undefined,
     busca:            busca || undefined,
     beneficio:        beneficio || undefined,
@@ -303,7 +306,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
     perde_margem:     soPerdeMargem ? '1' : undefined,
     order_by:         sortKey || undefined,
     order_dir:        sortKey ? sortDir : undefined,
-  })}`, [filialAtual, param, secao, grupoId, curva, busca, beneficio, filtroAjuste, soSemClass, soPerdeMargem, sortKey, sortDir]);
+  })}`, [filialAtual, param, secao, grupoId, fornecedor, curva, busca, beneficio, filtroAjuste, soSemClass, soPerdeMargem, sortKey, sortDir]);
 
   // Mesmo produto em outra loja (linha de detalhe): mesmos parâmetros, filtrado pela busca
   const simPathFilial = useCallback((filial: number, buscaProduto: string) => `/api/giro/simulador-cbs${qs({
@@ -322,7 +325,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
     busca:            buscaProduto,
   })}`, [param]);
 
-  const resetKey = [filialAtual, JSON.stringify(param), secao, grupoId, curva, busca, beneficio, filtroAjuste,
+  const resetKey = [filialAtual, JSON.stringify(param), secao, grupoId, fornecedor?.id ?? '', curva, busca, beneficio, filtroAjuste,
     soSemClass, soPerdeMargem, sortKey, sortDir, refresh].join('|');
 
   const { items, totais, loading, loadingMore, error, hasMore, scrollRef, sentinelRef, loadMore } =
@@ -614,7 +617,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
     if (!exportando || loading || loadingMore) return;
     if (hasMore) { loadMore(); return; }
     const headers = [
-      'Código', 'Produto', 'Seção', 'Grupo', 'Curva', 'Venda 30d', 'Preço atual', 'Custo',
+      'Código', 'Produto', 'Seção', 'Grupo', 'Fornecedor padrão', 'Curva', 'Venda 30d', 'Preço atual', 'Custo',
       'cClassTrib', 'Tratamento CBS/IBS', 'Sem cClassTrib (alíq. cheia)', 'Redução (%)', 'Alíq. CBS efetiva (%)', 'Alíq. IBS efetiva (%)',
       'Custo CLD hoje', 'Margem hoje (%)', 'PIS+COFINS a pagar',
       'Base CBS/IBS', 'CBS débito', 'IBS débito', 'ICMS+FCP 2027', 'Crédito CBS', 'Crédito IBS', 'CBS+IBS a pagar',
@@ -627,7 +630,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
       const situacao = d.alterado_retaguarda ? 'Alterado no Retaguarda' : rasc ? 'Marcado'
         : d.envio ? (d.envio.situacao === 'F' ? 'Enviado p/ fila' : 'Trocado') : '';
       return [
-        d.cod_pro, d.produto, d.secao, d.grupo, d.curva, d.venda_30d, d.preco, d.custo,
+        d.cod_pro, d.produto, d.secao, d.grupo, d.fornecedor ?? '', d.curva, d.venda_30d, d.preco, d.custo,
         d.cclasstrib, d.tratamento_cbs, d.sem_cclasstrib ? 'Sim' : 'Não', d.reducao_cbs, d.aliquota_cbs_efetiva, d.aliquota_ibs_efetiva ?? '',
         d.custo_cld_hoje, d.margem_hoje, d.pis_cofins_pagar,
         d.base_iva ?? '', d.cbs_valor ?? d.cbs_debito, d.ibs_valor ?? '', d.icms_2027 ?? '', d.credito_cbs ?? d.cbs_credito, d.credito_ibs ?? '', d.cbs_pagar,
@@ -638,7 +641,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
     });
     rows.push(
       [],
-      [`Parâmetros: CBS ${param.aliquota}% · IBS UF ${param.ibsUf}% + Mun ${param.ibsMun}% · ${CENARIO_LABEL[param.cenario]} · crédito Simples ${param.credSimples}%${param.credIcmsPres ? ` · ICMS presumido sem NF ${param.credPres000}% (CST 00) / ${param.credPres020}% (CST 20)` : ''} · ${param.margemAlvo ? `margem-alvo ${param.margemAlvo}%` : 'mantém margem atual'} · filial ${filialAtual}`],
+      [`Parâmetros: CBS ${param.aliquota}% · IBS UF ${param.ibsUf}% + Mun ${param.ibsMun}% · ${CENARIO_LABEL[param.cenario]} · crédito Simples ${param.credSimples}%${param.credIcmsPres ? ` · ICMS presumido sem NF ${param.credPres000}% (CST 00) / ${param.credPres020}% (CST 20)` : ''} · ${param.margemAlvo ? `margem-alvo ${param.margemAlvo}%` : 'mantém margem atual'} · filial ${filialAtual}${fornecedor ? ` · fornecedor ${fornecedor.nome}` : ''}`],
     );
     downloadXlsx(`simulador_cbs_ibs_2027_filial_${filialAtual}.xlsx`, headers, rows, 'Simulador CBS IBS');
     setExportando(false);
@@ -946,6 +949,10 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
               </button>
             )}
           </div>
+        )}
+
+        {temRecursoApi(totais?.api, 7) && (
+          <FiltroFornecedor valor={fornecedor} onChange={setFornecedor} disabled={loading} />
         )}
 
         <div className="inline-flex rounded-md border overflow-hidden text-xs">
