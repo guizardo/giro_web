@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   GiroSimuladorCBSItem, GiroSimuladorCBSTotais, GiroBeneficioCBS, CURVA_GIRO, GiroCenarioICMS, GiroSimST,
   GiroSimAjuste, GiroSimPrecosResponse, GiroSecaoGrupos, GiroSimPrecoFilial, GiroSimuladorCBSResponse,
@@ -34,7 +34,7 @@ type SortKey = '' | 'produto' | 'curva' | 'venda_30d' | 'preco' | 'margem_hoje' 
   'margem_2027' | 'variacao_perc' | 'impacto_mensal' | 'aliquota_cbs';
 type SortDir = 'asc' | 'desc';
 type FiltroBeneficio = '' | 'alterado' | GiroBeneficioCBS;
-type FiltroAjuste = '' | 'marcados' | 'enviados' | 'alterados';
+type FiltroAjuste = '' | 'sem' | 'marcados' | 'enviados' | 'alterados';
 
 interface Parametros {
   aliquota:    string;
@@ -393,9 +393,13 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
 
   // Marcados = total do backend + o que mudou nesta sessão. Preço igual: só a loja da
   // tela (o envio leva para todas); preço por loja: as marcações de todas as lojas.
-  const [marcados, marcadosTela] = useMemo(() => {
+  // Recuperado com marcados (contrato 8) também soma o que mudou nesta sessão na loja
+  // da tela: (preço marcado novo - anterior) x (1 - coef_preco) x venda 30d, a partir
+  // do preço enviado pendente ou do atual (mesma conta do MVC).
+  const [marcados, marcadosTela, recMarcadoLocal] = useMemo(() => {
     let n = todasLojas ? (totais?.ajuste_marcados ?? 0) : (totais?.ajuste_marcados_lojas ?? totais?.ajuste_marcados ?? 0);
     let nTela = totais?.ajuste_marcados ?? 0;
+    let rec = 0;
     for (const it of items) {
       for (const l of linhasDoProduto(it)) {
         const k = chaveLinha(l);
@@ -403,9 +407,15 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
         const d = (rascLocal[k] ? 1 : 0) - (l.rascunho ? 1 : 0);
         if (l.principal) nTela += d;
         if (l.principal || !todasLojas) n += d;
+        if (l.principal && l.coef_preco != null) {
+          const base = l.envio && !l.envio.aplicado && l.envio.preco_novo > 0 ? l.envio.preco_novo : l.preco;
+          const antes = l.rascunho?.preco_novo || base;
+          const agora = rascLocal[k]?.preco_novo || base;
+          rec += (agora - antes) * (1 - l.coef_preco) * (it.venda_30d ?? 0);
+        }
       }
     }
-    return [Math.max(0, n), Math.max(0, nTela)];
+    return [Math.max(0, n), Math.max(0, nTela), rec];
   }, [totais, items, rascLocal, todasLojas, linhasDoProduto]);
 
   const grupos = useMemo(() => secoes?.find(s => String(s.codigo) === secao)?.grupos ?? [], [secoes, secao]);
@@ -658,7 +668,40 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
   if (error) return <div className="h-full flex items-center justify-center text-destructive text-sm p-8">{error}</div>;
 
   const t = totais;
-  const kpis: { label: string; value: string; color: string; onClick?: () => void; ativo?: boolean }[] = [
+  // Contrato 8: o impacto vai sendo recuperado pelos preços aplicados, enviados e marcados
+  const temSaldo = !!t && t.impacto_inicial != null;
+  const recAplic = t?.recuperado_aplicado ?? 0, recEnv = t?.recuperado_enviado ?? 0, recMarc = (t?.recuperado_marcado ?? 0) + recMarcadoLocal;
+  const impInicial = t?.impacto_inicial ?? 0;
+  const recTotal = recAplic + recEnv + recMarc;
+  const saldo = impInicial + recTotal;
+  const pctRec = impInicial < -0.005 ? Math.max(0, Math.min(100, recTotal / -impInicial * 100)) : 0;
+  const impactoKpi = temSaldo && impInicial < -0.005
+    ? {
+        label: 'Impacto mensal · saldo a recuperar',
+        value: saldo > 0.005 ? `+R$ ${fmt2(saldo)}` : `R$ ${fmt2(saldo)}`,
+        color: saldo < -0.005 ? 'text-red-600' : 'text-green-700',
+        title: `Impacto no lucro antes dos ajustes: R$ ${fmt2(impInicial)}/mês\n`
+          + `Recuperado com os preços novos: R$ ${fmt2(recTotal)} (${fmtPct(pctRec)})\n`
+          + `  · aplicados no cadastro: R$ ${fmt2(recAplic)}\n`
+          + `  · enviados, aguardando o Retaguarda: R$ ${fmt2(recEnv)}\n`
+          + `  · marcados, ainda não enviados: R$ ${fmt2(recMarc)}\n`
+          + `Saldo = impacto antes dos ajustes + recuperado (venda 30d × lucro 2027 no preço novo).`
+          + (saldo > 0.005 ? '\nPositivo: os preços novos dão mais lucro que hoje (o sugerido mantém a margem %).' : ''),
+        sub: (
+          <div className="mt-0.5">
+            <div className="h-1.5 w-full rounded bg-red-100 overflow-hidden flex">
+              <div className="h-full bg-green-600" style={{ width: `${Math.min(pctRec, recAplic / -impInicial * 100)}%` }} />
+              <div className="h-full bg-green-400" style={{ width: `${Math.max(0, Math.min(pctRec, (recAplic + recEnv) / -impInicial * 100) - recAplic / -impInicial * 100)}%` }} />
+              <div className="h-full bg-green-200" style={{ width: `${Math.max(0, pctRec - (recAplic + recEnv) / -impInicial * 100)}%` }} />
+            </div>
+            <p className="truncate text-[10px] leading-tight text-muted-foreground">de R$ {fmt2(impInicial)} · {fmtPct(pctRec)} recuperado</p>
+          </div>
+        ),
+      }
+    : { label: 'Impacto mensal no lucro', value: t ? `R$ ${fmt2(temSaldo ? impInicial : t.impacto_mensal)}` : '—',
+        color: t && (temSaldo ? impInicial : t.impacto_mensal) < 0 ? 'text-red-600' : 'text-green-700' };
+
+  const kpis: { label: string; value: string; color: string; onClick?: () => void; ativo?: boolean; title?: string; sub?: ReactNode }[] = [
     { label: 'Produtos', value: t ? String(t.produtos) : '—', color: 'text-foreground' },
     { label: 'Perdem margem', value: t ? String(t.perdem_margem) : '—', color: 'text-red-600',
       onClick: () => setSoPerdeMargem(v => !v), ativo: soPerdeMargem },
@@ -674,8 +717,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
       { label: 'Comprados de Simples', value: t ? String(t.fornecedor_simples) : '—', color: 'text-indigo-600' },
       ...(param.credIcmsPres ? [{ label: 'ICMS presumido (sem NF)', value: t?.icms_presumido != null ? String(t.icms_presumido) : '—', color: 'text-amber-700' }] : []),
     ] : []),
-    { label: 'Impacto mensal no lucro', value: t ? `R$ ${fmt2(t.impacto_mensal)}` : '—',
-      color: t && t.impacto_mensal < 0 ? 'text-red-600' : 'text-green-700' },
+    impactoKpi,
     { label: 'Reajuste médio (pond. venda)',
       value: t?.reajuste_medio_ponderado != null ? fmtPct(t.reajuste_medio_ponderado) : '—', color: 'text-foreground' },
   ];
@@ -848,7 +890,9 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
                   : 'Envio coloca o preço na Lista de Atualização de Preço do Retaguarda'}
               </span>
               <span className="inline-flex rounded-md border border-indigo-200 overflow-hidden bg-white">
-                {([['', 'Todos'], ['marcados', `Marcados (${marcadosTela})`], ['enviados', `Enviados (${t?.ajuste_enviados ?? 0})`],
+                {([['', 'Todos'],
+                   ...(temRecursoApi(t?.api, 8) ? [['sem', `Sem ajuste (${t?.ajuste_sem ?? 0})`]] : []),
+                   ['marcados', `Marcados (${marcadosTela})`], ['enviados', `Enviados (${t?.ajuste_enviados ?? 0})`],
                    ['alterados', `Alterados no Retaguarda (${t?.ajuste_alterados ?? 0})`]] as [FiltroAjuste, string][]).map(([v, label]) => (
                   <button key={v || 'todos'} onClick={() => setFiltroAjuste(v)}
                     className={`h-7 px-2 border-r last:border-0 ${filtroAjuste === v ? 'bg-indigo-600 text-white' : v === 'alterados' && (t?.ajuste_alterados ?? 0) > 0 ? 'text-red-700' : 'text-muted-foreground hover:text-foreground'}`}>
@@ -897,14 +941,16 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
 
       {/* KPIs (os clicáveis filtram a lista) */}
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 shrink-0">
-        {kpis.map(({ label, value, color, onClick, ativo }) => (
+        {kpis.map(({ label, value, color, onClick, ativo, title, sub }) => (
           <div
             key={label}
             onClick={onClick}
+            title={title}
             className={`rounded-md border bg-card px-2.5 py-1 ${onClick ? 'cursor-pointer hover:bg-muted/40' : ''} ${ativo ? 'ring-2 ring-primary' : ''}`}
           >
-            <p className="truncate text-[10px] leading-tight text-muted-foreground" title={label}>{label}</p>
+            <p className="truncate text-[10px] leading-tight text-muted-foreground" title={title ? undefined : label}>{label}</p>
             <p className={`text-base font-bold leading-tight ${color}`}>{value}</p>
+            {sub}
           </div>
         ))}
       </div>

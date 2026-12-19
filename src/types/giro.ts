@@ -383,6 +383,14 @@ export interface GiroSimuladorCBSTotais {
   icms_presumido?:          number;   // produtos com crédito de ICMS presumido (sem NF), contrato 6
   com_preco_sugerido:       number;
   impacto_mensal:           number;
+  // Contrato 8: saldo do impacto conforme os preços são ajustados pela ferramenta.
+  // impacto_inicial = impacto no preço de antes dos ajustes; recuperado_* = ganho de
+  // lucro 2027 (R$/mês) dos preços aplicados, enviados pendentes e marcados.
+  impacto_inicial?:         number;
+  recuperado_aplicado?:     number;
+  recuperado_enviado?:      number;
+  recuperado_marcado?:      number;
+  ajuste_sem?:              number;   // produtos sem preço marcado nem enviado
   reajuste_medio_ponderado: number | null;
   // Ajustador de preço (MVC com GIRO_SIM_PRECO)
   ajuste_marcados?:          number;

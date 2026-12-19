@@ -18,6 +18,7 @@ export const RECURSOS_CONTRATO: Record<number, string> = {
   5: 'agendamento do envio de preços',
   6: 'crédito de ICMS presumido para produto sem nota de compra',
   7: 'filtro por fornecedor e fornecedor padrão do produto',
+  8: 'saldo do impacto a recuperar com os preços ajustados',
 };
 
 export const CONTRATO_MINIMO = 7;
