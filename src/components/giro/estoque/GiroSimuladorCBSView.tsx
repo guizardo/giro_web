@@ -10,6 +10,7 @@ import { AgendaEnvioChip, useAgendaEnvio } from './AgendaEnvio';
 import { temRecursoApi } from '@/lib/apiSimulador';
 import { Card } from '@/components/ui/card';
 import { AvisoApiSimulador } from './AvisoApiSimulador';
+import { AvisoGiroPendente, useGiroPendente } from './AvisoGiroPendente';
 import { Input } from '@/components/ui/input';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -332,6 +333,9 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
     useGiroInfiniteList<GiroSimuladorCBSItem, GiroSimuladorCBSTotais>({
       buildPath, pageSize: PAGE_SIZE, resetKey, enabled: !consolidado,
     });
+
+  // Primeiro uso: loja sem nenhum produto processado pelo MonitorGiro
+  const giroPendente = useGiroPendente(filialAtual, refresh);
 
   // Lista recarregada: o que estava gravado localmente já veio do banco
   useEffect(() => { setRascLocal({}); setEdits({}); setExpandido(null); setLojasAbertas({}); }, [resetKey]);
@@ -873,6 +877,12 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
 
       </>)}
 
+      {/* Primeiro uso: fora do card de parâmetros, que vem fechado */}
+      {giroPendente && (
+        <AvisoGiroPendente pendente={giroPendente} filial={filialAtual} peloCadastro={credPresumidoPadrao}
+          verificando={loading} onVerificar={() => setRefresh(n => n + 1)} />
+      )}
+
       {/* Ajustador de preço */}
       {ajustador && (
         <div className={`shrink-0 rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center gap-3 ${tabelaOk ? 'border-indigo-200 bg-indigo-50/60' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
@@ -1116,7 +1126,7 @@ export default function GiroSimuladorCBSView({ filialAtual, credPresumidoPadrao 
             </thead>
             <tbody>
               {items.length === 0 ? (
-                <tr><td colSpan={colSpan} className="text-center text-muted-foreground py-12">{loading ? 'Calculando...' : 'Nenhum produto encontrado'}</td></tr>
+                <tr><td colSpan={colSpan} className="text-center text-muted-foreground py-12">{loading ? 'Calculando...' : giroPendente && !(credPresumidoPadrao && giroPendente === 'vazio') ? 'Aguardando o primeiro processamento do giro' : 'Nenhum produto encontrado'}</td></tr>
               ) : items.map((item) => {
                 const linhas = linhasDoProduto(item);
                 const lojasAbas = linhas.map(l => ({ filial: l.filial, preco: l.preco }));
